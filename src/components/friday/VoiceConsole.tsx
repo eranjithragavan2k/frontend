@@ -112,6 +112,7 @@ export default function VoiceConsole({
   const [error, setError] = useState("");
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const finalHandledRef = useRef(false);
@@ -119,6 +120,26 @@ export default function VoiceConsole({
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const messageSequenceRef = useRef(0);
   const hasConversation = messages.length > 0 || voiceStatus === "processing";
+
+  const copyMessage = async (message: ConsoleMessage) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(message.content);
+      setCopiedMessageId(message.id);
+      setError("");
+      window.setTimeout(() => {
+        setCopiedMessageId((current) => current === message.id ? null : current);
+      }, 1_500);
+    } catch (copyError) {
+      setError(
+        copyError instanceof Error
+          ? copyError.message
+          : "Could not copy this message. Check browser clipboard permissions.",
+      );
+    }
+  };
 
   const runCommand = useCallback(async (rawCommand: string) => {
     const message = removeWakeWord(rawCommand);
@@ -513,6 +534,18 @@ export default function VoiceConsole({
             >
               <div className="console-message-header">
                 <span>{message.role === "assistant" ? "FRIDAY" : "YOU"}</span>
+                {message.role === "assistant" && (
+                  <button
+                    type="button"
+                    className="console-message-copy"
+                    onClick={() => void copyMessage(message)}
+                    aria-label={copiedMessageId === message.id ? "FRIDAY reply copied" : "Copy FRIDAY reply"}
+                    title={copiedMessageId === message.id ? "Copied" : "Copy reply"}
+                  >
+                    <Icon name="copy" size={12} />
+                    {copiedMessageId === message.id ? "Copied" : "Copy"}
+                  </button>
+                )}
                 {message.role === "user" && message.editable && (
                   <button
                     type="button"

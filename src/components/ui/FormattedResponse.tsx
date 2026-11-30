@@ -1,7 +1,42 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useState, type ReactNode } from "react";
 
 interface FormattedResponseProps {
   content: string;
+}
+
+function ResponseCode({ language, code }: { language: string; code: string }) {
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
+
+  const copyCode = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(code);
+      setCopyStatus("copied");
+      window.setTimeout(() => setCopyStatus("idle"), 1_500);
+    } catch {
+      setCopyStatus("failed");
+    }
+  };
+
+  return (
+    <details className="response-code" open={["bash", "sh", "shell"].includes(language.toLowerCase())}>
+      <summary>{language} · click to expand</summary>
+      <button
+        type="button"
+        className="response-code-copy"
+        onClick={() => void copyCode()}
+        aria-label={copyStatus === "copied" ? "Code copied" : "Copy code"}
+        title={copyStatus === "failed" ? "Clipboard access failed" : undefined}
+      >
+        <span aria-hidden="true">{copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy failed" : "Copy code"}</span>
+      </button>
+      <pre><code>{code}</code></pre>
+    </details>
+  );
 }
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
@@ -61,10 +96,7 @@ export default function FormattedResponse({ content }: FormattedResponseProps) {
       if (index < lines.length) index += 1;
       const language = codeFence[1] || "Code";
       blocks.push(
-        <details className="response-code" key={blockKey}>
-          <summary>{language} · click to expand</summary>
-          <pre><code>{codeLines.join("\n")}</code></pre>
-        </details>,
+        <ResponseCode language={language} code={codeLines.join("\n")} key={blockKey} />,
       );
       continue;
     }
