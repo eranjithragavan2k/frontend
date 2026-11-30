@@ -16,12 +16,13 @@ function browserHostForLoopback(configuredUrl: string): string {
   }
 }
 
-const API_BASE = browserHostForLoopback(
-  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000",
-);
+const API_BASE = "/_friday-api";
 
 export const WS_URL = browserHostForLoopback(
-  process.env.NEXT_PUBLIC_WS_URL || "ws://127.0.0.1:8000/ws",
+  process.env.NEXT_PUBLIC_WS_URL ||
+    (process.env.NODE_ENV === "production"
+      ? "wss://friday-backend-0ouj.onrender.com/ws"
+      : "ws://127.0.0.1:8000/ws"),
 );
 
 export interface HealthResponse {
@@ -171,7 +172,7 @@ export async function apiRequest<T>(
       throw new Error(`FRIDAY backend did not respond within ${Math.ceil(timeoutMs / 1000)} seconds.`);
     }
     if (error instanceof TypeError) {
-      throw new Error(`Cannot reach FRIDAY backend at ${API_BASE}. Start the backend and check NEXT_PUBLIC_API_URL.`);
+      throw new Error("Cannot reach the FRIDAY backend through the frontend proxy. Check NEXT_PUBLIC_API_URL and backend availability.");
     }
     throw error;
   } finally {
