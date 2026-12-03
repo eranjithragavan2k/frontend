@@ -6,9 +6,11 @@ export interface FridayTheme {
   accent: string;
   accentSoft: string;
   line: string;
+  mode?: "dark" | "light";
 }
 
 export const fridayThemes: readonly FridayTheme[] = [
+  { id: "light", name: "Light", background: "#eef4fa", glow: "#c8dbea", accent: "#1f91ad", accentSoft: "#4ba8bf", line: "rgba(31, 145, 173, .24)", mode: "light" },
   { id: "ocean", name: "Ocean", background: "#07152d", glow: "#1a459a", accent: "#36d7ee", accentSoft: "#79e5f5", line: "rgba(71, 207, 244, .2)" },
   { id: "arctic", name: "Arctic", background: "#071923", glow: "#12647b", accent: "#55e6f4", accentSoft: "#a1f2f8", line: "rgba(85, 230, 244, .23)" },
   { id: "emerald", name: "Emerald", background: "#071c19", glow: "#126b50", accent: "#4be0a4", accentSoft: "#9af2c9", line: "rgba(75, 224, 164, .22)" },
@@ -43,6 +45,7 @@ export function getFridayTheme(themeId: string): FridayTheme {
 
 export function applyFridayTheme(theme: FridayTheme): void {
   const root = document.documentElement;
+  root.dataset.theme = theme.mode ?? "dark";
   root.style.setProperty("--bg", theme.background);
   root.style.setProperty("--bg-glow", theme.glow);
   root.style.setProperty("--cyan", theme.accent);

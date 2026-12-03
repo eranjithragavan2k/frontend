@@ -14,6 +14,18 @@ import {
 } from "@/lib/api";
 
 const applicationPresentation: Record<string, { icon: IconName; description: string }> = {
+  "file-explorer": {
+    icon: "file",
+    description: "Open an existing folder in Windows File Explorer.",
+  },
+  cmd: {
+    icon: "terminal",
+    description: "Open a Windows Command Prompt without running a command.",
+  },
+  "kali-terminal": {
+    icon: "terminal",
+    description: "Open the installed Kali Linux WSL terminal without running a command.",
+  },
   anaconda: {
     icon: "appWindow",
     description: "Open the Anaconda Navigator installed on this computer.",
@@ -51,6 +63,18 @@ function getApplicationDescription(application: DesktopApplication): string | un
   return "Open the default Linux terminal using your configured shell.";
 }
 
+function getApplicationActionLabel(application: DesktopApplication): string {
+  if (!application.available) return "Not installed";
+  if (application.id === "file-explorer") return "Open folder";
+  if (application.id === "kali-terminal") return "Open Kali Terminal";
+  if (application.id === "cmd") return "Open Command Prompt";
+  if (application.id === "git-bash" && application.platform === "Kali Linux") {
+    return "Open Terminal";
+  }
+  if (application.id === "git-bash") return "Open Git Bash";
+  return "Open application";
+}
+
 interface Props {
   connected: boolean;
   applications: DesktopApplication[];
@@ -76,6 +100,7 @@ export default function ApplicationsPanel({
   const [excelCell, setExcelCell] = useState("A1");
   const [excelValue, setExcelValue] = useState("");
   const [gitBashWorkingDirectory, setGitBashWorkingDirectory] = useState("");
+  const [fileExplorerFolder, setFileExplorerFolder] = useState("");
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   const [projectRoot, setProjectRoot] = useState("");
   const [projectName, setProjectName] = useState("");
@@ -398,23 +423,36 @@ export default function ApplicationsPanel({
                     disabled={!application.available}
                   />
                 )}
+                {application.id === "file-explorer" && (
+                  <input
+                    className="office-input"
+                    value={fileExplorerFolder}
+                    onChange={(event) => setFileExplorerFolder(event.target.value)}
+                    placeholder="C:\\Users\\you\\Documents"
+                    aria-label="Folder path to open in File Explorer"
+                    disabled={!application.available}
+                  />
+                )}
                 <button
                   className="feature-action"
                   onClick={() => void launch(
                     application,
-                    application.id === "git-bash" ? gitBashWorkingDirectory : undefined,
+                    application.id === "git-bash"
+                      ? gitBashWorkingDirectory
+                      : application.id === "file-explorer"
+                        ? fileExplorerFolder
+                        : undefined,
                   )}
-                  disabled={!connected || !application.available || opening !== null}
+                  disabled={
+                    !connected ||
+                    !application.available ||
+                    opening !== null ||
+                    (application.id === "file-explorer" && !fileExplorerFolder.trim())
+                  }
                 >
                   {opening === application.id
                     ? "Opening…"
-                    : !application.available
-                      ? "Not installed"
-                      : application.id === "git-bash" && application.platform === "Kali Linux"
-                        ? "Open Terminal"
-                        : application.id === "git-bash"
-                          ? "Open Git Bash"
-                          : "Open application"}
+                    : getApplicationActionLabel(application)}
                   {application.available && opening !== application.id && <Icon name="externalLink" size={15} />}
                 </button>
               </article>
