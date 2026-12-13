@@ -1,4 +1,6 @@
 
+"use client";
+
 // ==========================================
 // FRIDAY API CLIENT
 // src/lib/api.ts
@@ -14,56 +16,88 @@ const DEFAULT_BACKEND_URL =
     : "http://127.0.0.1:8000";
 
 const configuredBackendUrl = (
-  process.env.NEXT_PUBLIC_API_URL || DEFAULT_BACKEND_URL
+  process.env.NEXT_PUBLIC_API_URL ||
+  DEFAULT_BACKEND_URL
 ).trim().replace(/\/+$/, "");
 
-const API_BASE = "/_friday-api";
+function validateBackendUrl(value: string): string {
+  try {
+    const url = new URL(value);
+
+    if (
+      url.protocol !== "http:" &&
+      url.protocol !== "https:"
+    ) {
+      throw new Error("Invalid backend protocol.");
+    }
+
+    if (
+      process.env.NODE_ENV === "production" &&
+      url.protocol !== "https:"
+    ) {
+      throw new Error(
+        "Production backend must use HTTPS."
+      );
+    }
+
+    return url.origin;
+  } catch {
+    throw new Error(
+      `Invalid FRIDAY backend URL: ${value}`
+    );
+  }
+}
+
+export const API_BASE =
+  validateBackendUrl(configuredBackendUrl);
 
 // ==========================================
 // WEBSOCKET CONFIGURATION
 // ==========================================
 
-function browserHostForLoopback(configuredUrl: string): string {
-  try {
-    const url = new URL(configuredUrl);
-
-    const isLoopback =
-      url.hostname === "localhost" ||
-      url.hostname === "127.0.0.1";
-
-    if (typeof window !== "undefined" && isLoopback) {
-      const browserHost = window.location.hostname;
-
-      const browserIsLoopback =
-        browserHost === "localhost" ||
-        browserHost === "127.0.0.1";
-
-      if (browserHost && !browserIsLoopback) {
-        url.hostname = browserHost;
-      }
-    }
-
-    return url.toString().replace(/\/+$/, "");
-  } catch {
-    return configuredUrl.replace(/\/+$/, "");
-  }
-}
-
 function createWebSocketUrl(): string {
-  const explicitWebSocketUrl =
+  const explicitUrl =
     process.env.NEXT_PUBLIC_WS_URL?.trim();
 
-  const backendUrl = browserHostForLoopback(
-    explicitWebSocketUrl || configuredBackendUrl
-  );
+  if (explicitUrl) {
+    try {
+      const url = new URL(explicitUrl);
 
-  if (explicitWebSocketUrl) {
-    return backendUrl;
+      if (
+        url.protocol !== "ws:" &&
+        url.protocol !== "wss:"
+      ) {
+        throw new Error(
+          "WebSocket URL must use ws:// or wss://"
+        );
+      }
+
+      if (
+        process.env.NODE_ENV === "production" &&
+        url.protocol !== "wss:"
+      ) {
+        throw new Error(
+          "Production WebSocket must use WSS."
+        );
+      }
+
+      return url.toString().replace(/\/+$/, "");
+    } catch {
+      throw new Error(
+        "Invalid NEXT_PUBLIC_WS_URL configuration."
+      );
+    }
   }
 
-  return backendUrl
-    .replace(/^https:/, "wss:")
-    .replace(/^http:/, "ws:") + "/ws";
+  const wsBase = API_BASE.replace(
+    /^https:/,
+    "wss:"
+  ).replace(
+    /^http:/,
+    "ws:"
+  );
+
+  return `${wsBase}/ws`;
 }
 
 export const WS_URL = createWebSocketUrl();
@@ -74,8 +108,10 @@ export const WS_URL = createWebSocketUrl();
 
 export interface HealthResponse {
   status: string;
+  service_status?: string;
   application: string;
   chat_history_database: "connected" | "disconnected";
+  database_type?: string;
   gemini: "configured" | "not_configured";
   timestamp: string;
 }
@@ -184,11 +220,16 @@ export interface OptimizeSystemPromptResponse {
 // API ERROR HANDLING
 // ==========================================
 
-async function getErrorMessage(response: Response): Promise<string> {
+async function getErrorMessage(
+  response: Response
+): Promise<string> {
   const body = await response.text();
 
   if (!body) {
-    return `API request failed: ${response.status} ${response.statusText}`;
+    return (
+      `API request failed: ${response.status} ` +
+      response.statusText
+    );
   }
 
   try {
@@ -235,17 +276,22 @@ export async function apiRequest<T>(
 
   const headers = new Headers(options.headers);
 
+  // Do not set JSON content type for FormData.
   if (
     options.body &&
     typeof options.body === "string" &&
     !headers.has("Content-Type")
   ) {
-    headers.set("Content-Type", "application/json");
+    headers.set(
+      "Content-Type",
+      "application/json"
+    );
   }
 
-  if (!headers.has("Accept")) {
-    headers.set("Accept", "application/json");
-  }
+  headers.set(
+    "Accept",
+    headers.get("Accept") || "application/json"
+  );
 
   try {
     const response = await fetch(
@@ -255,11 +301,14 @@ export async function apiRequest<T>(
         headers,
         signal: controller.signal,
         cache: "no-store",
+        credentials: "omit",
       }
     );
 
     if (!response.ok) {
-      throw new Error(await getErrorMessage(response));
+      throw new Error(
+        await getErrorMessage(response)
+      );
     }
 
     if (response.status === 204) {
@@ -276,28 +325,32 @@ export async function apiRequest<T>(
       return JSON.parse(responseText) as T;
     } catch {
       throw new Error(
-        "FRIDAY backend returned an invalid JSON response."
+        "FRIDAY backend returned invalid JSON."
       );
     }
   } catch (error) {
     if (timedOut) {
       throw new Error(
-        `FRIDAY backend did not respond within ${Math.ceil(
-          timeoutMs / 1000
-        )} seconds.`
+        `FRIDAY backend did not respond within ${
+          Math.ceil(timeoutMs / 1000)
+        } seconds.`
       );
     }
 
     if (
-      error instanceof DOMException &&
+      error instanceof Error &&
       error.name === "AbortError"
     ) {
-      throw new Error("FRIDAY API request was cancelled.");
+      throw new Error(
+        "FRIDAY API request was cancelled."
+      );
     }
 
     if (error instanceof TypeError) {
       throw new Error(
-        "Cannot reach FRIDAY backend. Check the Render service, Vercel API rewrite and NEXT_PUBLIC_API_URL."
+        "Cannot connect to FRIDAY backend. " +
+        "Check Render availability, Vercel environment " +
+        "variables and backend CORS configuration."
       );
     }
 
@@ -308,7 +361,7 @@ export async function apiRequest<T>(
 }
 
 // ==========================================
-// BACKEND HEALTH
+// BACKEND HEALTH CHECK
 // ==========================================
 
 export async function checkBackend(): Promise<HealthResponse> {
@@ -336,7 +389,8 @@ export async function sendChatMessage(
       method: "POST",
       body: JSON.stringify({
         message,
-        previous_interaction_id: previousInteractionId,
+        previous_interaction_id:
+          previousInteractionId,
         system_prompt: systemPrompt || null,
       }),
     },
@@ -381,7 +435,9 @@ export async function checkGeminiConnection(): Promise<GeminiCheckResponse> {
 // CHAT HISTORY
 // ==========================================
 
-export async function getChatHistory(): Promise<StoredChatHistoryEntry[]> {
+export async function getChatHistory(): Promise<
+  StoredChatHistoryEntry[]
+> {
   const result = await apiRequest<{
     entries: StoredChatHistoryEntry[];
   }>(
@@ -393,7 +449,9 @@ export async function getChatHistory(): Promise<StoredChatHistoryEntry[]> {
   return result.entries;
 }
 
-export async function getImageHistory(): Promise<StoredImageHistoryEntry[]> {
+export async function getImageHistory(): Promise<
+  StoredImageHistoryEntry[]
+> {
   const result = await apiRequest<{
     entries: StoredImageHistoryEntry[];
   }>(
@@ -500,7 +558,9 @@ export async function submitChatGPTImagePrompt(
       return {
         status: "manual_fallback",
         message:
-          "Automatic ChatGPT image submission is unavailable. The prompt has been copied if clipboard permission is available. Paste it into ChatGPT manually.",
+          "Automatic ChatGPT image submission is unavailable. " +
+          "The prompt was copied if clipboard permission is available. " +
+          "Paste it into ChatGPT manually.",
         url: "https://chatgpt.com/",
       };
     }
@@ -621,27 +681,31 @@ export interface OfficeAutomationResult {
   slide?: number;
 }
 
-export async function automateMicrosoftOffice(payload: {
-  application_id:
-    | "microsoft-word"
-    | "microsoft-powerpoint"
-    | "microsoft-excel";
-  action:
-    | "open"
-    | "new"
-    | "open_existing"
-    | "add_slide"
-    | "edit_slide"
-    | "read"
-    | "edit"
-    | "save"
-    | "save_close";
-  path?: string;
-  cell?: string;
-  value?: string;
-  slide_index?: number;
-  text?: string;
-}): Promise<OfficeAutomationResult> {
+export async function automateMicrosoftOffice(
+  payload: {
+    application_id:
+      | "microsoft-word"
+      | "microsoft-powerpoint"
+      | "microsoft-excel";
+
+    action:
+      | "open"
+      | "new"
+      | "open_existing"
+      | "add_slide"
+      | "edit_slide"
+      | "read"
+      | "edit"
+      | "save"
+      | "save_close";
+
+    path?: string;
+    cell?: string;
+    value?: string;
+    slide_index?: number;
+    text?: string;
+  }
+): Promise<OfficeAutomationResult> {
   return apiRequest(
     "/api/automation/office",
     {
@@ -732,7 +796,7 @@ export async function uploadFile(
 }
 
 // ==========================================
-// WEBSOCKET CONNECTION HELPER
+// WEBSOCKET CONNECTION
 // ==========================================
 
 export function connectFridayWebSocket(
@@ -743,7 +807,7 @@ export function connectFridayWebSocket(
 ): WebSocket {
   if (typeof window === "undefined") {
     throw new Error(
-      "FRIDAY WebSocket can only connect in the browser."
+      "FRIDAY WebSocket is only available in the browser."
     );
   }
 
