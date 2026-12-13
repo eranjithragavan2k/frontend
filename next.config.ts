@@ -1,31 +1,41 @@
-
 import type { NextConfig } from "next";
 
 // ==========================================
-// FRIDAY BACKEND CONFIGURATION
+// FRIDAY BACKEND URL
 // ==========================================
 
-const backendUrl = (
-  process.env.NEXT_PUBLIC_API_URL ||
-  (process.env.NODE_ENV === "production"
+const DEFAULT_BACKEND_URL =
+  process.env.NODE_ENV === "production"
     ? "https://backend-74kx.onrender.com"
-    : "http://127.0.0.1:8000")
-).trim().replace(/\/+$/, "");
+    : "http://127.0.0.1:8000";
 
-// Validate backend URL
-let validatedBackendUrl: URL;
+const configuredBackendUrl = (
+  process.env.NEXT_PUBLIC_API_URL || DEFAULT_BACKEND_URL
+).trim();
+
+let backendUrl: URL;
 
 try {
-  validatedBackendUrl = new URL(backendUrl);
+  backendUrl = new URL(configuredBackendUrl);
 
-  if (!["http:", "https:"].includes(validatedBackendUrl.protocol)) {
-    throw new Error("Invalid backend protocol.");
+  if (!["http:", "https:"].includes(backendUrl.protocol)) {
+    throw new Error("Only HTTP and HTTPS backend URLs are supported.");
   }
-} catch {
+
+  if (
+    process.env.NODE_ENV === "production" &&
+    backendUrl.protocol !== "https:"
+  ) {
+    throw new Error("Production backend must use HTTPS.");
+  }
+} catch (error) {
   throw new Error(
-    `Invalid FRIDAY backend URL: ${backendUrl}`
+    `Invalid NEXT_PUBLIC_API_URL: ${configuredBackendUrl}. ${String(error)}`
   );
 }
+
+// Use the public origin, not a private Render hostname.
+const backendOrigin = backendUrl.origin;
 
 // ==========================================
 // NEXT.JS CONFIGURATION
@@ -34,9 +44,11 @@ try {
 const nextConfig: NextConfig = {
   reactStrictMode: true,
 
+  poweredByHeader: false,
+
   devIndicators: false,
 
-  // Local development host support
+  // Local development hostname support.
   allowedDevOrigins: [
     "localhost",
     "127.0.0.1",
@@ -44,7 +56,7 @@ const nextConfig: NextConfig = {
   ],
 
   // ========================================
-  // BACKEND API REWRITE
+  // BACKEND API PROXY
   // ========================================
 
   async rewrites() {
@@ -52,7 +64,7 @@ const nextConfig: NextConfig = {
       beforeFiles: [
         {
           source: "/_friday-api/:path*",
-          destination: `${validatedBackendUrl.origin}/:path*`,
+          destination: `${backendOrigin}/:path*`,
         },
       ],
     };
