@@ -1,29 +1,76 @@
 
-function browserHostForLoopback(configuredUrl: string): string {
-  try {
-    const url = new URL(configuredUrl);
-    const isLoopbackUrl = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-    const browserHost = typeof window === "undefined" ? "" : window.location.hostname;
-    const browserIsLoopback = browserHost === "localhost" || browserHost === "127.0.0.1";
+// ==========================================
+// FRIDAY API CLIENT
+// src/lib/api.ts
+// ==========================================
 
-    if (isLoopbackUrl && browserHost && !browserIsLoopback) {
-      url.hostname = browserHost;
-    }
+// ==========================================
+// BACKEND CONFIGURATION
+// ==========================================
 
-    return url.toString().replace(/\/$/, "");
-  } catch {
-    return configuredUrl.replace(/\/$/, "");
-  }
-}
+const DEFAULT_BACKEND_URL =
+  process.env.NODE_ENV === "production"
+    ? "https://backend-74kx.onrender.com"
+    : "http://127.0.0.1:8000";
+
+const configuredBackendUrl = (
+  process.env.NEXT_PUBLIC_API_URL || DEFAULT_BACKEND_URL
+).trim().replace(/\/+$/, "");
 
 const API_BASE = "/_friday-api";
 
-export const WS_URL = browserHostForLoopback(
-  process.env.NEXT_PUBLIC_WS_URL ||
-    (process.env.NODE_ENV === "production"
-      ? "wss://friday-backend-0ouj.onrender.com/ws"
-      : "ws://127.0.0.1:8000/ws"),
-);
+// ==========================================
+// WEBSOCKET CONFIGURATION
+// ==========================================
+
+function browserHostForLoopback(configuredUrl: string): string {
+  try {
+    const url = new URL(configuredUrl);
+
+    const isLoopback =
+      url.hostname === "localhost" ||
+      url.hostname === "127.0.0.1";
+
+    if (typeof window !== "undefined" && isLoopback) {
+      const browserHost = window.location.hostname;
+
+      const browserIsLoopback =
+        browserHost === "localhost" ||
+        browserHost === "127.0.0.1";
+
+      if (browserHost && !browserIsLoopback) {
+        url.hostname = browserHost;
+      }
+    }
+
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return configuredUrl.replace(/\/+$/, "");
+  }
+}
+
+function createWebSocketUrl(): string {
+  const explicitWebSocketUrl =
+    process.env.NEXT_PUBLIC_WS_URL?.trim();
+
+  const backendUrl = browserHostForLoopback(
+    explicitWebSocketUrl || configuredBackendUrl
+  );
+
+  if (explicitWebSocketUrl) {
+    return backendUrl;
+  }
+
+  return backendUrl
+    .replace(/^https:/, "wss:")
+    .replace(/^http:/, "ws:") + "/ws";
+}
+
+export const WS_URL = createWebSocketUrl();
+
+// ==========================================
+// RESPONSE INTERFACES
+// ==========================================
 
 export interface HealthResponse {
   status: string;
@@ -120,7 +167,11 @@ export interface ProjectEntry {
 }
 
 export interface ChatGPTImageAutomationResponse {
-  status: "submitted" | "login_required" | "not_ready" | "manual_fallback";
+  status:
+    | "submitted"
+    | "login_required"
+    | "not_ready"
+    | "manual_fallback";
   message: string;
   url: string;
 }
@@ -129,187 +180,404 @@ export interface OptimizeSystemPromptResponse {
   optimized_prompt: string;
 }
 
-export async function apiRequest<T>(
-  endpoint: string,
-  options: RequestInit = {},
-  timeoutMs = 15_000,
-): Promise<T> {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = window.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const headers = new Headers(options.headers);
-  if (options.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+// ==========================================
+// API ERROR HANDLING
+// ==========================================
+
+async function getErrorMessage(response: Response): Promise<string> {
+  const body = await response.text();
+
+  if (!body) {
+    return `API request failed: ${response.status} ${response.statusText}`;
   }
 
   try {
-    const response = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
-      headers,
-      signal: controller.signal,
-      cache: "no-store",
-    });
+    const parsed = JSON.parse(body) as {
+      detail?: unknown;
+      message?: unknown;
+    };
 
-    const body = await response.text();
-
-    if (!response.ok) {
-      let message = `API request failed: ${response.status}`;
-      try {
-        const errorBody = JSON.parse(body) as { detail?: unknown };
-        if (typeof errorBody.detail === "string") message = errorBody.detail;
-      } catch {
-        if (body) message = body;
-      }
-      throw new Error(message);
+    if (typeof parsed.detail === "string") {
+      return parsed.detail;
     }
 
-    return JSON.parse(body) as T;
-  } catch (error) {
-    if (timedOut) {
-      throw new Error(`FRIDAY backend did not respond within ${Math.ceil(timeoutMs / 1000)} seconds.`);
+    if (typeof parsed.message === "string") {
+      return parsed.message;
     }
-    if (error instanceof TypeError) {
-      throw new Error("Cannot reach the FRIDAY backend through the frontend proxy. Check NEXT_PUBLIC_API_URL and backend availability.");
-    }
-    throw error;
-  } finally {
-    window.clearTimeout(timer);
+
+    return body;
+  } catch {
+    return body;
   }
 }
 
-export async function checkBackend(): Promise<HealthResponse> {
-  return apiRequest<HealthResponse>("/api/health", {}, 5_000);
+// ==========================================
+// GENERIC API REQUEST
+// ==========================================
+
+export async function apiRequest<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  timeoutMs = 15_000
+): Promise<T> {
+  const controller = new AbortController();
+
+  let timedOut = false;
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const normalizedEndpoint = endpoint.startsWith("/")
+    ? endpoint
+    : `/${endpoint}`;
+
+  const headers = new Headers(options.headers);
+
+  if (
+    options.body &&
+    typeof options.body === "string" &&
+    !headers.has("Content-Type")
+  ) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  if (!headers.has("Accept")) {
+    headers.set("Accept", "application/json");
+  }
+
+  try {
+    const response = await fetch(
+      `${API_BASE}${normalizedEndpoint}`,
+      {
+        ...options,
+        headers,
+        signal: controller.signal,
+        cache: "no-store",
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error(await getErrorMessage(response));
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const responseText = await response.text();
+
+    if (!responseText.trim()) {
+      return undefined as T;
+    }
+
+    try {
+      return JSON.parse(responseText) as T;
+    } catch {
+      throw new Error(
+        "FRIDAY backend returned an invalid JSON response."
+      );
+    }
+  } catch (error) {
+    if (timedOut) {
+      throw new Error(
+        `FRIDAY backend did not respond within ${Math.ceil(
+          timeoutMs / 1000
+        )} seconds.`
+      );
+    }
+
+    if (
+      error instanceof DOMException &&
+      error.name === "AbortError"
+    ) {
+      throw new Error("FRIDAY API request was cancelled.");
+    }
+
+    if (error instanceof TypeError) {
+      throw new Error(
+        "Cannot reach FRIDAY backend. Check the Render service, Vercel API rewrite and NEXT_PUBLIC_API_URL."
+      );
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
+
+// ==========================================
+// BACKEND HEALTH
+// ==========================================
+
+export async function checkBackend(): Promise<HealthResponse> {
+  return apiRequest<HealthResponse>(
+    "/api/health",
+    {
+      method: "GET",
+    },
+    30_000
+  );
+}
+
+// ==========================================
+// CHAT
+// ==========================================
 
 export async function sendChatMessage(
   message: string,
   previousInteractionId: string | null,
-  systemPrompt?: string,
+  systemPrompt?: string
 ): Promise<ChatResponse> {
-  return apiRequest<ChatResponse>("/api/chat", {
-    method: "POST",
-    body: JSON.stringify({
-      message,
-      previous_interaction_id: previousInteractionId,
-      system_prompt: systemPrompt || null,
-    }),
-  }, 40_000);
+  return apiRequest<ChatResponse>(
+    "/api/chat",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        previous_interaction_id: previousInteractionId,
+        system_prompt: systemPrompt || null,
+      }),
+    },
+    60_000
+  );
 }
+
+// ==========================================
+// SYSTEM PROMPT
+// ==========================================
 
 export async function optimizeSystemPrompt(
-  systemPrompt: string,
+  systemPrompt: string
 ): Promise<OptimizeSystemPromptResponse> {
-  return apiRequest<OptimizeSystemPromptResponse>("/api/system-prompt/optimize", {
-    method: "POST",
-    body: JSON.stringify({ system_prompt: systemPrompt || null }),
-  }, 40_000);
+  return apiRequest<OptimizeSystemPromptResponse>(
+    "/api/system-prompt/optimize",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        system_prompt: systemPrompt || null,
+      }),
+    },
+    40_000
+  );
 }
+
+// ==========================================
+// GEMINI CONNECTION
+// ==========================================
 
 export async function checkGeminiConnection(): Promise<GeminiCheckResponse> {
-  return apiRequest<GeminiCheckResponse>("/api/gemini/check", {
-    method: "POST",
-  }, 40_000);
+  return apiRequest<GeminiCheckResponse>(
+    "/api/gemini/check",
+    {
+      method: "POST",
+    },
+    40_000
+  );
 }
 
+// ==========================================
+// CHAT HISTORY
+// ==========================================
+
 export async function getChatHistory(): Promise<StoredChatHistoryEntry[]> {
-  const result = await apiRequest<{ entries: StoredChatHistoryEntry[] }>(
+  const result = await apiRequest<{
+    entries: StoredChatHistoryEntry[];
+  }>(
     "/api/history",
     {},
-    10_000,
+    15_000
   );
+
   return result.entries;
 }
 
 export async function getImageHistory(): Promise<StoredImageHistoryEntry[]> {
-  const result = await apiRequest<{ entries: StoredImageHistoryEntry[] }>(
+  const result = await apiRequest<{
+    entries: StoredImageHistoryEntry[];
+  }>(
     "/api/history/images",
     {},
-    10_000,
+    15_000
   );
+
   return result.entries;
 }
 
-export async function generateImage(prompt: string): Promise<GeneratedImageResponse> {
-  return apiRequest<GeneratedImageResponse>("/api/images/generate", {
-    method: "POST",
-    body: JSON.stringify({ prompt }),
-  }, 150_000);
+export async function deleteChatHistoryEntry(
+  id: string
+): Promise<void> {
+  await apiRequest(
+    `/api/history/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    }
+  );
 }
 
-export async function submitChatGPTImagePrompt(
-  prompt: string,
-): Promise<ChatGPTImageAutomationResponse> {
-  try {
-    return await apiRequest("/api/automation/chatgpt-image", {
+export async function deleteImageHistoryEntry(
+  id: string
+): Promise<void> {
+  await apiRequest(
+    `/api/history/images/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}
+
+export async function importChatHistory(
+  entries: StoredChatHistoryEntry[]
+): Promise<{
+  status: string;
+  imported_count: number;
+}> {
+  return apiRequest(
+    "/api/history/import",
+    {
+      method: "POST",
+      body: JSON.stringify({ entries }),
+    },
+    20_000
+  );
+}
+
+// ==========================================
+// IMAGE GENERATION
+// ==========================================
+
+export async function generateImage(
+  prompt: string
+): Promise<GeneratedImageResponse> {
+  return apiRequest<GeneratedImageResponse>(
+    "/api/images/generate",
+    {
       method: "POST",
       body: JSON.stringify({ prompt }),
-    }, 60_000);
+    },
+    180_000
+  );
+}
+
+// ==========================================
+// CHATGPT IMAGE AUTOMATION
+// ==========================================
+
+export async function submitChatGPTImagePrompt(
+  prompt: string
+): Promise<ChatGPTImageAutomationResponse> {
+  try {
+    return await apiRequest<ChatGPTImageAutomationResponse>(
+      "/api/automation/chatgpt-image",
+      {
+        method: "POST",
+        body: JSON.stringify({ prompt }),
+      },
+      60_000
+    );
   } catch (error) {
-    if (error instanceof Error && /^(?:Not Found|API request failed: 404)$/i.test(error.message.trim())) {
-      await navigator.clipboard?.writeText(prompt).catch(() => undefined);
-      await openDesktopApplication("chatgpt");
+    if (
+      error instanceof Error &&
+      /^(?:Not Found|API request failed: 404)$/i.test(
+        error.message.trim()
+      )
+    ) {
+      if (typeof navigator !== "undefined") {
+        await navigator.clipboard
+          ?.writeText(prompt)
+          .catch(() => undefined);
+      }
+
+      if (typeof window !== "undefined") {
+        window.open(
+          "https://chatgpt.com/",
+          "_blank",
+          "noopener,noreferrer"
+        );
+      }
+
       return {
         status: "manual_fallback",
         message:
-          "The running backend is missing automatic ChatGPT submission. ChatGPT has been opened and the prompt copied if clipboard access is available. Paste it into ChatGPT and press Enter; restart FRIDAY with ./dev.sh to enable automatic submission.",
+          "Automatic ChatGPT image submission is unavailable. The prompt has been copied if clipboard permission is available. Paste it into ChatGPT manually.",
         url: "https://chatgpt.com/",
       };
     }
+
     throw error;
   }
 }
 
-export async function listProjects(): Promise<{ root: string; projects: ProjectEntry[] }> {
-  return apiRequest("/api/automation/projects", {}, 10_000);
+// ==========================================
+// PROJECT AUTOMATION
+// ==========================================
+
+export async function listProjects(): Promise<{
+  root: string;
+  projects: ProjectEntry[];
+}> {
+  return apiRequest(
+    "/api/automation/projects",
+    {},
+    15_000
+  );
 }
 
 export async function createProject(
   name: string,
-  template = "",
-): Promise<{ status: string; name: string; path: string }> {
-  return apiRequest("/api/automation/projects", {
-    method: "POST",
-    body: JSON.stringify({ name, template }),
-  }, 20_000);
+  template = ""
+): Promise<{
+  status: string;
+  name: string;
+  path: string;
+}> {
+  return apiRequest(
+    "/api/automation/projects",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        template,
+      }),
+    },
+    30_000
+  );
 }
 
-export async function openProject(path: string): Promise<{ status: string; name: string; path: string }> {
-  return apiRequest("/api/automation/projects/open", {
-    method: "POST",
-    body: JSON.stringify({ path }),
-  }, 20_000);
+export async function openProject(
+  path: string
+): Promise<{
+  status: string;
+  name: string;
+  path: string;
+}> {
+  return apiRequest(
+    "/api/automation/projects/open",
+    {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    },
+    20_000
+  );
 }
 
-export async function deleteChatHistoryEntry(id: string): Promise<void> {
-  await apiRequest<{ deleted: boolean }>(`/api/history/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-}
+// ==========================================
+// DESKTOP APPLICATIONS
+// ==========================================
 
-export async function deleteImageHistoryEntry(id: string): Promise<void> {
-  await apiRequest<{ deleted: boolean }>(`/api/history/images/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-}
-
-export async function importChatHistory(
-  entries: StoredChatHistoryEntry[],
-): Promise<{ status: string; imported_count: number }> {
-  return apiRequest("/api/history/import", {
-    method: "POST",
-    body: JSON.stringify({ entries }),
-  }, 20_000);
-}
-
-export async function getDesktopApplications(): Promise<DesktopApplication[]> {
-  const result = await apiRequest<{ platform: string; applications: DesktopApplication[] }>(
+export async function getDesktopApplications(): Promise<
+  DesktopApplication[]
+> {
+  const result = await apiRequest<{
+    platform: string;
+    applications: DesktopApplication[];
+  }>(
     "/api/automation/applications",
     {},
-    6_000,
+    15_000
   );
+
   return result.applications.map((application) => ({
     ...application,
     platform: result.platform,
@@ -318,16 +586,29 @@ export async function getDesktopApplications(): Promise<DesktopApplication[]> {
 
 export async function openDesktopApplication(
   applicationId: string,
-  workingDirectory?: string,
-): Promise<{ status: string; application: string }> {
-  return apiRequest("/api/automation/open", {
-    method: "POST",
-    body: JSON.stringify({
-      application_id: applicationId,
-      ...(workingDirectory ? { working_directory: workingDirectory } : {}),
-    }),
-  });
+  workingDirectory?: string
+): Promise<{
+  status: string;
+  application: string;
+}> {
+  return apiRequest(
+    "/api/automation/open",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        application_id: applicationId,
+        ...(workingDirectory
+          ? { working_directory: workingDirectory }
+          : {}),
+      }),
+    },
+    20_000
+  );
 }
+
+// ==========================================
+// MICROSOFT OFFICE AUTOMATION
+// ==========================================
 
 export interface OfficeAutomationResult {
   status: string;
@@ -341,66 +622,152 @@ export interface OfficeAutomationResult {
 }
 
 export async function automateMicrosoftOffice(payload: {
-  application_id: "microsoft-word" | "microsoft-powerpoint" | "microsoft-excel";
-  action: "open" | "new" | "open_existing" | "add_slide" | "edit_slide" | "read" | "edit" | "save" | "save_close";
+  application_id:
+    | "microsoft-word"
+    | "microsoft-powerpoint"
+    | "microsoft-excel";
+  action:
+    | "open"
+    | "new"
+    | "open_existing"
+    | "add_slide"
+    | "edit_slide"
+    | "read"
+    | "edit"
+    | "save"
+    | "save_close";
   path?: string;
   cell?: string;
   value?: string;
   slide_index?: number;
   text?: string;
 }): Promise<OfficeAutomationResult> {
-  return apiRequest("/api/automation/office", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return apiRequest(
+    "/api/automation/office",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    60_000
+  );
 }
 
+// ==========================================
+// WIFI AND BLUETOOTH
+// ==========================================
+
 export async function getRadioStatus(): Promise<RadioStatus> {
-  return apiRequest<RadioStatus>("/api/automation/radios", {}, 8_000);
+  return apiRequest<RadioStatus>(
+    "/api/automation/radios",
+    {},
+    15_000
+  );
 }
 
 export async function setRadio(
   radio: "wifi" | "bluetooth",
-  enabled: boolean,
+  enabled: boolean
 ): Promise<RadioResponse> {
-  return apiRequest<RadioResponse>("/api/automation/radios", {
-    method: "POST",
-    body: JSON.stringify({ radio, enabled }),
-  });
+  return apiRequest<RadioResponse>(
+    "/api/automation/radios",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        radio,
+        enabled,
+      }),
+    },
+    20_000
+  );
 }
 
 export async function connectSavedDevice(
   kind: "wifi" | "bluetooth",
-  name: string,
+  name: string
 ): Promise<DeviceConnectionResponse> {
-  return apiRequest<DeviceConnectionResponse>("/api/automation/connect", {
-    method: "POST",
-    body: JSON.stringify({ kind, name }),
-  }, 20_000);
+  return apiRequest<DeviceConnectionResponse>(
+    "/api/automation/connect",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        kind,
+        name,
+      }),
+    },
+    30_000
+  );
 }
+
+// ==========================================
+// SYSTEM MONITOR
+// ==========================================
 
 export async function getSystemStats(): Promise<SystemStatsResponse> {
-  return apiRequest<SystemStatsResponse>("/api/system/stats", {}, 8_000);
+  return apiRequest<SystemStatsResponse>(
+    "/api/system/stats",
+    {},
+    15_000
+  );
 }
 
-export async function uploadFile(file: File): Promise<FileUploadResponse> {
+// ==========================================
+// FILE UPLOAD
+// ==========================================
+
+export async function uploadFile(
+  file: File
+): Promise<FileUploadResponse> {
   const form = new FormData();
+
   form.append("file", file);
-  const response = await fetch(`${API_BASE}/api/files/upload`, {
-    method: "POST",
-    body: form,
-    cache: "no-store",
-  });
-  const body = await response.text();
-  if (!response.ok) {
-    let message = `File upload failed: ${response.status}`;
-    try {
-      const errorBody = JSON.parse(body) as { detail?: unknown };
-      if (typeof errorBody.detail === "string") message = errorBody.detail;
-    } catch {
-      if (body) message = body;
-    }
-    throw new Error(message);
+
+  return apiRequest<FileUploadResponse>(
+    "/api/files/upload",
+    {
+      method: "POST",
+      body: form,
+    },
+    60_000
+  );
+}
+
+// ==========================================
+// WEBSOCKET CONNECTION HELPER
+// ==========================================
+
+export function connectFridayWebSocket(
+  onMessage: (data: unknown) => void,
+  onOpen?: () => void,
+  onError?: (event: Event) => void,
+  onClose?: (event: CloseEvent) => void
+): WebSocket {
+  if (typeof window === "undefined") {
+    throw new Error(
+      "FRIDAY WebSocket can only connect in the browser."
+    );
   }
-  return JSON.parse(body) as FileUploadResponse;
+
+  const socket = new WebSocket(WS_URL);
+
+  socket.onopen = () => {
+    onOpen?.();
+  };
+
+  socket.onmessage = (event) => {
+    try {
+      onMessage(JSON.parse(event.data));
+    } catch {
+      onMessage(event.data);
+    }
+  };
+
+  socket.onerror = (event) => {
+    onError?.(event);
+  };
+
+  socket.onclose = (event) => {
+    onClose?.(event);
+  };
+
+  return socket;
 }
