@@ -294,13 +294,12 @@ export default function VoiceConsole({
     }
 
     const role = message.role;
-    if (role === "assistant" && suppressAssistantOutputRef.current) {
-      suppressAssistantOutputRef.current = false;
-    }
+    if (role === "assistant" && suppressAssistantOutputRef.current) return;
     if (role === "assistant") {
       assistantOutputActiveRef.current = !message.finished;
     }
     if (role === "user") {
+      if (message.finished) suppressAssistantOutputRef.current = false;
       if (sessionIdleTimerRef.current !== null) {
         window.clearTimeout(sessionIdleTimerRef.current);
         sessionIdleTimerRef.current = null;
