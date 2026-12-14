@@ -8,54 +8,14 @@ import Icon from "@/components/ui/Icon";
 import FormattedResponse from "@/components/ui/FormattedResponse";
 import GeneratedImageOutput from "@/components/ui/GeneratedImageOutput";
 import {
+  AUDIO_WS_URL,
   submitChatGPTImagePrompt,
   type ChatResponse,
   type DesktopApplication,
 } from "@/lib/api";
 import { getImageGenerationPrompt } from "@/lib/imageGeneration";
 
-type VoiceStatus = "ready" | "listening" | "processing" | "speaking" | "error";
-
-interface SpeechAlternative {
-  transcript: string;
-}
-
-interface SpeechResult {
-  0: SpeechAlternative;
-  isFinal: boolean;
-}
-
-interface SpeechResultList {
-  length: number;
-  [index: number]: SpeechResult;
-}
-
-interface SpeechResultEvent extends Event {
-  results: SpeechResultList;
-}
-
-interface SpeechErrorEvent extends Event {
-  error: string;
-}
-
-interface BrowserSpeechRecognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onstart: (() => void) | null;
-  onresult: ((event: SpeechResultEvent) => void) | null;
-  onerror: ((event: SpeechErrorEvent) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-interface SpeechWindow extends Window {
-  SpeechRecognition?: new () => BrowserSpeechRecognition;
-  webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-}
+type VoiceStatus = "ready" | "connecting" | "listening" | "processing" | "error";
 
 interface Props {
   connected: boolean;
@@ -63,6 +23,7 @@ interface Props {
   applications: DesktopApplication[];
   speechLanguage: string;
   speakReplies: boolean;
+  systemPrompt: string;
   onSend: (
     message: string,
     previousInteractionId: string | null
@@ -95,12 +56,59 @@ function removeWakeWord(value: string): string {
     .trim();
 }
 
+function mergeTranscript(current: string, update: string): string {
+  if (update.startsWith(current)) return update;
+  if (current.startsWith(update)) return current;
+  return current + update;
+}
+
+function encodePcm16(input: Float32Array, sampleRate: number): ArrayBuffer {
+  const sampleCount = Math.floor(input.length * 16_000 / sampleRate);
+  const output = new ArrayBuffer(sampleCount * 2);
+  const view = new DataView(output);
+  const scale = sampleRate / 16_000;
+
+  for (let index = 0; index < sampleCount; index += 1) {
+    const start = Math.floor(index * scale);
+    const end = Math.min(input.length, Math.max(start + 1, Math.floor((index + 1) * scale)));
+    let sample = 0;
+    for (let sourceIndex = start; sourceIndex < end; sourceIndex += 1) {
+      sample += input[sourceIndex];
+    }
+    sample /= end - start;
+    const clipped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(index * 2, clipped < 0 ? clipped * 0x8000 : clipped * 0x7fff, true);
+  }
+
+  return output;
+}
+
+function releaseAudioResources(
+  stream?: MediaStream,
+  context?: AudioContext,
+  processor?: ScriptProcessorNode,
+  muteGain?: GainNode,
+) {
+  if (processor) {
+    processor.onaudioprocess = null;
+    processor.disconnect();
+  }
+  muteGain?.disconnect();
+  stream?.getTracks().forEach((track) => track.stop());
+  if (context && context.state !== "closed") {
+    void context.close().catch((error: unknown) => {
+      console.warn("Could not close the audio context.", error);
+    });
+  }
+}
+
 export default function VoiceConsole({
   connected,
   geminiConfigured,
   applications,
   speechLanguage,
   speakReplies,
+  systemPrompt,
   onSend,
   onOpenApplication,
   onRadioChange,
@@ -114,8 +122,18 @@ export default function VoiceConsole({
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const finalHandledRef = useRef(false);
+  const liveSocketRef = useRef<WebSocket | null>(null);
+  const microphoneStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const muteGainRef = useRef<GainNode | null>(null);
+  const playbackTimeRef = useRef(0);
+  const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>());
+  const transcriptMessageIdsRef = useRef<Record<"user" | "assistant", string | null>>({
+    user: null,
+    assistant: null,
+  });
+  const startAttemptRef = useRef(0);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const messageSequenceRef = useRef(0);
@@ -138,6 +156,284 @@ export default function VoiceConsole({
           ? copyError.message
           : "Could not copy this message. Check browser clipboard permissions.",
       );
+    }
+  };
+
+  const stopLiveAudio = useCallback(() => {
+    startAttemptRef.current += 1;
+    const socket = liveSocketRef.current;
+    liveSocketRef.current = null;
+    if (socket && socket.readyState < WebSocket.CLOSING) {
+      socket.close(1000, "Audio stopped");
+    }
+
+    for (const source of playbackSourcesRef.current) {
+      try {
+        source.stop();
+      } catch {
+        console.warn("Could not stop a completed audio playback source.");
+      }
+    }
+    playbackSourcesRef.current.clear();
+    playbackTimeRef.current = 0;
+
+    releaseAudioResources(
+      microphoneStreamRef.current ?? undefined,
+      audioContextRef.current ?? undefined,
+      processorRef.current ?? undefined,
+      muteGainRef.current ?? undefined,
+    );
+    microphoneStreamRef.current = null;
+    audioContextRef.current = null;
+    processorRef.current = null;
+    muteGainRef.current = null;
+    transcriptMessageIdsRef.current = { user: null, assistant: null };
+  }, []);
+
+  const handleLiveAudioMessage = useCallback((data: unknown) => {
+    if (data instanceof ArrayBuffer) {
+      const context = audioContextRef.current;
+      if (!context || data.byteLength < 2) return;
+
+      const sampleCount = Math.floor(data.byteLength / 2);
+      const audioBuffer = context.createBuffer(1, sampleCount, 24_000);
+      const samples = audioBuffer.getChannelData(0);
+      const view = new DataView(data);
+      for (let index = 0; index < sampleCount; index += 1) {
+        samples[index] = view.getInt16(index * 2, true) / 0x8000;
+      }
+
+      const source = context.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(context.destination);
+      const startAt = Math.max(context.currentTime, playbackTimeRef.current);
+      source.start(startAt);
+      playbackTimeRef.current = startAt + audioBuffer.duration;
+      playbackSourcesRef.current.add(source);
+      source.onended = () => playbackSourcesRef.current.delete(source);
+      return;
+    }
+
+    if (typeof data !== "object" || data === null) return;
+    const message = data as {
+      type?: string;
+      role?: string;
+      text?: string;
+      finished?: boolean;
+      message?: string;
+    };
+
+    if (message.type === "interrupted") {
+      for (const source of playbackSourcesRef.current) {
+        try {
+          source.stop();
+        } catch {
+          console.warn("Could not stop interrupted audio playback.");
+        }
+      }
+      playbackSourcesRef.current.clear();
+      playbackTimeRef.current = audioContextRef.current?.currentTime ?? 0;
+      return;
+    }
+
+    if (message.type === "error") {
+      setError(message.message || "Real-time audio connection failed.");
+      stopLiveAudio();
+      setVoiceStatus("error");
+      return;
+    }
+
+    if (
+      message.type !== "transcript" ||
+      (message.role !== "user" && message.role !== "assistant") ||
+      !message.text
+    ) {
+      return;
+    }
+
+    const role = message.role;
+    const id = transcriptMessageIdsRef.current[role] ?? `live-${++messageSequenceRef.current}`;
+    if (!transcriptMessageIdsRef.current[role]) {
+      transcriptMessageIdsRef.current[role] = id;
+    }
+    setMessages((previous) => {
+      const index = previous.findIndex((item) => item.id === id);
+      const current = index < 0 ? "" : previous[index].content;
+      const transcript: ConsoleMessage = {
+        id,
+        role,
+        content: mergeTranscript(current, message.text ?? ""),
+      };
+      if (index < 0) return [...previous, transcript].slice(-40);
+      return previous.map((item) => item.id === id ? transcript : item);
+    });
+    if (message.finished) {
+      transcriptMessageIdsRef.current[role] = null;
+    }
+  }, [stopLiveAudio]);
+
+  const startLiveAudio = async () => {
+    if (!connected) {
+      setError("The FRIDAY backend is offline. Start it before using live audio.");
+      setVoiceStatus("error");
+      return;
+    }
+    if (!geminiConfigured) {
+      setError("Add GEMINI_API_KEY to the backend before using live audio.");
+      setVoiceStatus("error");
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("This browser does not support microphone audio capture.");
+      setVoiceStatus("error");
+      return;
+    }
+
+    const attempt = ++startAttemptRef.current;
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    let processor: ScriptProcessorNode | undefined;
+    let muteGain: GainNode | undefined;
+    setError("");
+    setVoiceStatus("connecting");
+
+    try {
+      const audioContext = new AudioContext();
+      context = audioContext;
+      await audioContext.resume();
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (attempt !== startAttemptRef.current) {
+        releaseAudioResources(stream, context);
+        return;
+      }
+
+      const audioSocket = new WebSocket(AUDIO_WS_URL);
+      audioSocket.binaryType = "arraybuffer";
+      liveSocketRef.current = audioSocket;
+      await new Promise<void>((resolve, reject) => {
+        let ready = false;
+        const timeout = window.setTimeout(() => {
+          reject(new Error("Timed out connecting to Gemini live audio."));
+        }, 20_000);
+        const fail = (error: Error) => {
+          window.clearTimeout(timeout);
+          reject(error);
+        };
+
+        audioSocket.onopen = () => {
+          audioSocket.send(JSON.stringify({
+            type: "start",
+            system_prompt: systemPrompt,
+          }));
+        };
+        audioSocket.onmessage = (event: MessageEvent<unknown>) => {
+          if (typeof event.data === "string") {
+            let payload: unknown;
+            try {
+              payload = JSON.parse(event.data);
+            } catch {
+              fail(new Error("FRIDAY received an invalid live-audio message."));
+              return;
+            }
+            if (
+              typeof payload === "object" &&
+              payload !== null &&
+              "type" in payload &&
+              payload.type === "ready"
+            ) {
+              ready = true;
+              window.clearTimeout(timeout);
+              resolve();
+              return;
+            }
+            handleLiveAudioMessage(payload);
+            if (
+              !ready &&
+              typeof payload === "object" &&
+              payload !== null &&
+              "type" in payload &&
+              payload.type === "error"
+            ) {
+              const errorMessage = "message" in payload && typeof payload.message === "string"
+                ? payload.message
+                : "Could not start real-time audio.";
+              fail(new Error(errorMessage));
+            }
+            return;
+          }
+          handleLiveAudioMessage(event.data);
+        };
+        audioSocket.onerror = () => {
+          if (!ready) {
+            fail(new Error("Could not connect to FRIDAY's live-audio WebSocket."));
+          } else {
+            setError("The live-audio WebSocket encountered a connection error.");
+            stopLiveAudio();
+            setVoiceStatus("error");
+          }
+        };
+        audioSocket.onclose = () => {
+          if (!ready) {
+            fail(new Error("FRIDAY closed the live-audio connection before it was ready."));
+          } else if (liveSocketRef.current === audioSocket) {
+            stopLiveAudio();
+            setError("The live-audio connection closed.");
+            setVoiceStatus("error");
+          }
+        };
+      });
+
+      if (attempt !== startAttemptRef.current) {
+        releaseAudioResources(stream, context);
+        return;
+      }
+
+      const source = audioContext.createMediaStreamSource(stream);
+      processor = audioContext.createScriptProcessor(4096, 1, 1);
+      muteGain = audioContext.createGain();
+      muteGain.gain.value = 0;
+      processor.onaudioprocess = (event) => {
+        if (attempt !== startAttemptRef.current || audioSocket.readyState !== WebSocket.OPEN) return;
+        const pcm = encodePcm16(event.inputBuffer.getChannelData(0), audioContext.sampleRate);
+        if (pcm.byteLength > 0) audioSocket.send(pcm);
+      };
+      source.connect(processor);
+      processor.connect(muteGain);
+      muteGain.connect(audioContext.destination);
+
+      microphoneStreamRef.current = stream;
+      audioContextRef.current = audioContext;
+      processorRef.current = processor;
+      muteGainRef.current = muteGain;
+      setVoiceStatus("listening");
+    } catch (startError) {
+      if (attempt !== startAttemptRef.current) {
+        releaseAudioResources(stream, context, processor, muteGain);
+        return;
+      }
+      stopLiveAudio();
+      releaseAudioResources(stream, context, processor, muteGain);
+      setError(startError instanceof Error ? startError.message : "Could not start real-time audio.");
+      setVoiceStatus("error");
+    }
+  };
+
+  const toggleMicrophone = () => {
+    if (voiceStatus === "listening" || voiceStatus === "connecting") {
+      stopLiveAudio();
+      setError("");
+      setVoiceStatus("ready");
+      return;
+    }
+    if (voiceStatus !== "processing" && !editingMessageId) {
+      void startLiveAudio();
     }
   };
 
@@ -389,83 +685,24 @@ export default function VoiceConsole({
   }, [messages, voiceStatus]);
 
   useEffect(() => () => {
-    recognitionRef.current?.abort();
+    stopLiveAudio();
     if (typeof window !== "undefined") window.speechSynthesis?.cancel();
-  }, []);
-
-  const toggleMicrophone = () => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      return;
-    }
-
-    const speechWindow = window as SpeechWindow;
-    const Recognition =
-      speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
-
-    if (!Recognition) {
-      setError(
-        "Voice recognition is not supported by this browser. Use the command box below."
-      );
-      setVoiceStatus("error");
-      return;
-    }
-
-    setError("");
-    setVoiceStatus("listening");
-    finalHandledRef.current = false;
-
-    const recognition = new Recognition();
-    recognition.lang = speechLanguage;
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
-    recognition.onstart = () => setVoiceStatus("listening");
-    recognition.onresult = (event) => {
-      const result = event.results[event.results.length - 1];
-      const heard = result?.[0]?.transcript?.trim() ?? "";
-
-      if (result?.isFinal && heard && !finalHandledRef.current) {
-        finalHandledRef.current = true;
-        void runCommand(heard);
-      }
-    };
-    recognition.onerror = (event) => {
-      setVoiceStatus("error");
-      setError(
-        event.error === "not-allowed"
-          ? "Allow microphone access in your browser to use voice commands."
-          : `Voice recognition error: ${event.error}.`
-      );
-    };
-    recognition.onend = () => {
-      recognitionRef.current = null;
-      setVoiceStatus((current) =>
-        current === "listening" ? "ready" : current
-      );
-    };
-    recognitionRef.current = recognition;
-
-    try {
-      recognition.start();
-    } catch {
-      recognitionRef.current = null;
-      setVoiceStatus("error");
-      setError("Could not start the microphone. Please try again.");
-    }
-  };
+  }, [stopLiveAudio]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!command.trim() || voiceStatus === "processing") return;
+    if (
+      !command.trim() ||
+      voiceStatus === "processing" ||
+      voiceStatus === "connecting" ||
+      voiceStatus === "listening"
+    ) return;
     void runCommand(command);
   };
 
   const startNewChat = () => {
-    recognitionRef.current?.abort();
-    recognitionRef.current = null;
+    stopLiveAudio();
     window.speechSynthesis?.cancel();
-    finalHandledRef.current = false;
     setCommand("");
     setMessages([]);
     setInteractionId(null);
@@ -502,21 +739,23 @@ export default function VoiceConsole({
               <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
             ))}
           </div>
-          <span className="voice-activity-label">FRIDAY IS LISTENING</span>
-          <button type="button" className="voice-stop-button" onClick={toggleMicrophone}>
-            <Icon name="micOff" size={15} />
-            Stop
-          </button>
+          <span className="voice-activity-label">LIVE AUDIO CONNECTED</span>
         </div>
       ) : (
         <div className="console-guidance">
           <p className="voice-instruction">
-            {voiceStatus === "processing"
-              ? generatingImage ? "FRIDAY is submitting your image prompt to ChatGPT" : "FRIDAY is working on it"
-              : "Use the mic in the command bar to speak"}
+            {voiceStatus === "connecting"
+              ? "Connecting live audio…"
+              : voiceStatus === "processing"
+                ? generatingImage ? "FRIDAY is submitting your image prompt to ChatGPT" : "FRIDAY is working on it"
+                : voiceStatus === "error"
+                  ? "FRIDAY is ready for text messages"
+                  : "Type a message or start live audio"}
           </p>
           <p className="voice-hint">
-            Say “Friday, open Firefox” or type a command below.
+            {voiceStatus === "connecting"
+              ? "Allow microphone access and keep this connection open."
+              : "Text chat works normally when the microphone is off."}
           </p>
         </div>
       )}
@@ -602,9 +841,9 @@ export default function VoiceConsole({
           ref={commandInputRef}
           value={command}
           onChange={(event) => setCommand(event.target.value)}
-          placeholder={editingMessageId ? "Edit your message, then regenerate..." : "Type a command or ask FRIDAY..."}
-          aria-label="Command for FRIDAY"
-          disabled={voiceStatus === "processing"}
+          placeholder={editingMessageId ? "Edit your message, then regenerate..." : "Message FRIDAY..."}
+          aria-label="Message FRIDAY"
+          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening"}
         />
         {editingMessageId && (
           <button
@@ -621,23 +860,23 @@ export default function VoiceConsole({
             <Icon name="close" size={16} />
           </button>
         )}
-        {voiceStatus !== "listening" && (
-          <button
-            type="button"
-            className="command-mic"
-            onClick={toggleMicrophone}
-            aria-label="Start voice input"
-            disabled={voiceStatus === "processing" || editingMessageId !== null}
-          >
-            <Icon name="mic" size={18} />
-          </button>
-        )}
+        <button
+          type="button"
+          className={`command-mic ${voiceStatus === "listening" ? "is-listening" : ""}`}
+          onClick={toggleMicrophone}
+          aria-label={voiceStatus === "listening" || voiceStatus === "connecting" ? "Stop live audio" : "Start live audio"}
+          aria-pressed={voiceStatus === "listening" || voiceStatus === "connecting"}
+          title={voiceStatus === "listening" || voiceStatus === "connecting" ? "Stop live audio" : "Start live audio"}
+          disabled={voiceStatus === "processing" || editingMessageId !== null}
+        >
+          <Icon name={voiceStatus === "listening" || voiceStatus === "connecting" ? "micOff" : "mic"} size={18} />
+        </button>
         <button
           type="submit"
           className="command-send"
-          disabled={voiceStatus === "processing" || !command.trim()}
-          aria-label={editingMessageId ? "Regenerate edited message" : "Send command"}
-          title={editingMessageId ? "Regenerate edited message" : "Send command"}
+          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening" || !command.trim()}
+          aria-label={editingMessageId ? "Regenerate edited message" : "Send message"}
+          title={editingMessageId ? "Regenerate edited message" : "Send message"}
         >
           <Icon name="send" size={17} />
         </button>

@@ -94,6 +94,7 @@ function createWebSocketUrl(): string {
 }
 
 export const WS_URL = createWebSocketUrl();
+export const AUDIO_WS_URL = WS_URL.replace(/\/ws\/?$/, "/ws/audio");
 
 // ==========================================
 // RESPONSE INTERFACES

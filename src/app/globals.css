@@ -99,8 +99,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .voice-wave span:nth-child(2n) { height: 17px; }
 .voice-wave span:nth-child(3n) { height: 25px; }
 .voice-activity-label { color: var(--cyan-soft); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; letter-spacing: .12em; }
-.voice-stop-button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 9px; border: 1px solid rgba(239, 82, 113, .35); border-radius: 8px; background: rgba(200, 62, 93, .12); color: #ff9aab; font-size: 10px; }
-.voice-stop-button:hover { border-color: rgba(239, 82, 113, .7); background: rgba(200, 62, 93, .25); }
 @keyframes voice-wave { from { transform: scaleY(.42); opacity: .58; } to { transform: scaleY(1.25); opacity: 1; } }
 .console-conversation { width: min(calc(100vw - 40px), 800px); height: min(1000px, calc(100dvh - 210px)); min-height: 180px; max-height: none; display: flex; flex-direction: column; gap: 9px; overflow-y: auto; margin: 7px 0 0; padding: 10px; border: 1px solid rgba(68, 191, 227, .2); border-radius: 13px; background: rgba(5, 21, 50, .54); text-align: left; scroll-behavior: smooth; }
 .console-message { width: fit-content; max-width: 92%; padding: 8px 11px; border: 1px solid rgba(72, 212, 230, .14); border-radius: 11px; background: rgba(22, 49, 82, .67); color: #c6d8ed; }

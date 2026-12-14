@@ -199,6 +199,7 @@ export default function Home() {
               applications={applications}
               speechLanguage={speechLanguage}
               speakReplies={speakReplies}
+              systemPrompt={systemPrompt}
               onSend={handleSend}
               onOpenApplication={handleOpenApplication}
               onRadioChange={handleRadioChange}
