@@ -113,6 +113,7 @@ export interface ChatResponse {
   reply: string;
   model: string;
   interaction_id: string;
+  history_saved?: boolean;
 }
 
 export interface DesktopApplication {

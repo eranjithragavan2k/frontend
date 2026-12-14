@@ -104,6 +104,9 @@ export default function ChatPanel({
       } else {
         const result = await onSend(value, interactionId);
         setInteractionId(result.interaction_id);
+        if (result.history_saved === false) {
+          setError("Reply delivered, but chat history could not be saved. Check the backend database connection.");
+        }
         setMessages((previous) => [
           ...previous,
           { role: "assistant" as const, content: "", typing: true },

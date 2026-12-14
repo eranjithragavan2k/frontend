@@ -346,6 +346,9 @@ export default function VoiceConsole({
     try {
       const result = await onSend(message, previousInteractionId);
       setInteractionId(result.interaction_id);
+      if (result.history_saved === false) {
+        setError("Reply delivered, but chat history could not be saved. Check the backend database connection.");
+      }
       const assistantMessage: ConsoleMessage = {
         id: String(++messageSequenceRef.current),
         role: "assistant",
