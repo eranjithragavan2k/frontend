@@ -281,6 +281,10 @@ export async function apiRequest<T>(
   timeoutMs = 15_000
 ): Promise<T> {
   const controller = new AbortController();
+  const externalSignal = options.signal;
+  const abortFromExternal = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
 
   let timedOut = false;
 
@@ -387,6 +391,7 @@ export async function apiRequest<T>(
     throw error;
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", abortFromExternal);
   }
 }
 
@@ -461,7 +466,8 @@ export async function createWebSocketTicket(): Promise<string> {
 export async function sendChatMessage(
   message: string,
   previousInteractionId: string | null,
-  systemPrompt?: string
+  systemPrompt?: string,
+  signal?: AbortSignal,
 ): Promise<ChatResponse> {
   return apiRequest<ChatResponse>(
     "/api/chat",
@@ -473,6 +479,7 @@ export async function sendChatMessage(
           previousInteractionId,
         system_prompt: systemPrompt || null,
       }),
+      signal,
     },
     60_000
   );

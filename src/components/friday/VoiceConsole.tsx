@@ -15,19 +15,23 @@ import {
   type DesktopApplication,
 } from "@/lib/api";
 import { getImageGenerationPrompt } from "@/lib/imageGeneration";
+import usePersistentDraft from "@/hooks/usePersistentDraft";
 
 type VoiceStatus = "ready" | "connecting" | "listening" | "processing" | "error";
 
 interface Props {
+  visible: boolean;
   connected: boolean;
   geminiConfigured: boolean;
   applications: DesktopApplication[];
   speechLanguage: string;
   speakReplies: boolean;
   systemPrompt: string;
+  draftStorageKey: string;
   onSend: (
     message: string,
-    previousInteractionId: string | null
+    previousInteractionId: string | null,
+    signal?: AbortSignal,
   ) => Promise<ChatResponse>;
   onOpenApplication: (
     applicationId: string
@@ -104,18 +108,20 @@ function releaseAudioResources(
 }
 
 export default function VoiceConsole({
+  visible,
   connected,
   geminiConfigured,
   applications,
   speechLanguage,
   speakReplies,
   systemPrompt,
+  draftStorageKey,
   onSend,
   onOpenApplication,
   onRadioChange,
   onConnectDevice,
 }: Props) {
-  const [command, setCommand] = useState("");
+  const [command, setCommand] = usePersistentDraft(draftStorageKey);
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("ready");
   const [error, setError] = useState("");
@@ -124,17 +130,26 @@ export default function VoiceConsole({
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
   const liveSocketRef = useRef<WebSocket | null>(null);
+  const pendingSocketRef = useRef<WebSocket | null>(null);
   const microphoneStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const muteGainRef = useRef<GainNode | null>(null);
   const playbackTimeRef = useRef(0);
   const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>());
+  const bargeInFramesRef = useRef(0);
   const transcriptMessageIdsRef = useRef<Record<"user" | "assistant", string | null>>({
     user: null,
     assistant: null,
   });
   const startAttemptRef = useRef(0);
+  const sessionIdleTimerRef = useRef<number | null>(null);
+  const rotateLiveSessionRef = useRef<() => void>(() => {});
+  const awaitingNewLiveThreadRef = useRef(false);
+  const lastCommandInputAtRef = useRef<number | null>(null);
+  const activeRequestRef = useRef<AbortController | null>(null);
+  const requestSequenceRef = useRef(0);
+  const suppressAssistantOutputRef = useRef(false);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const messageSequenceRef = useRef(0);
@@ -162,11 +177,24 @@ export default function VoiceConsole({
 
   const stopLiveAudio = useCallback(() => {
     startAttemptRef.current += 1;
-    const socket = liveSocketRef.current;
-    liveSocketRef.current = null;
-    if (socket && socket.readyState < WebSocket.CLOSING) {
-      socket.close(1000, "Audio stopped");
+    if (sessionIdleTimerRef.current !== null) {
+      window.clearTimeout(sessionIdleTimerRef.current);
+      sessionIdleTimerRef.current = null;
     }
+    const sockets = new Set([
+      liveSocketRef.current,
+      pendingSocketRef.current,
+    ]);
+    liveSocketRef.current = null;
+    pendingSocketRef.current = null;
+    for (const socket of sockets) {
+      if (socket && socket.readyState < WebSocket.CLOSING) {
+        socket.close(1000, "Audio stopped");
+      }
+    }
+    activeRequestRef.current?.abort();
+    activeRequestRef.current = null;
+    requestSequenceRef.current += 1;
 
     for (const source of playbackSourcesRef.current) {
       try {
@@ -189,10 +217,26 @@ export default function VoiceConsole({
     processorRef.current = null;
     muteGainRef.current = null;
     transcriptMessageIdsRef.current = { user: null, assistant: null };
+    suppressAssistantOutputRef.current = false;
+    awaitingNewLiveThreadRef.current = false;
+  }, []);
+
+  const stopAssistantPlayback = useCallback(() => {
+    suppressAssistantOutputRef.current = true;
+    for (const source of playbackSourcesRef.current) {
+      try {
+        source.stop();
+      } catch {
+        console.warn("Could not stop interrupted audio playback.");
+      }
+    }
+    playbackSourcesRef.current.clear();
+    playbackTimeRef.current = audioContextRef.current?.currentTime ?? 0;
   }, []);
 
   const handleLiveAudioMessage = useCallback((data: unknown) => {
     if (data instanceof ArrayBuffer) {
+      if (suppressAssistantOutputRef.current) return;
       const context = audioContextRef.current;
       if (!context || data.byteLength < 2) return;
 
@@ -225,15 +269,8 @@ export default function VoiceConsole({
     };
 
     if (message.type === "interrupted") {
-      for (const source of playbackSourcesRef.current) {
-        try {
-          source.stop();
-        } catch {
-          console.warn("Could not stop interrupted audio playback.");
-        }
-      }
-      playbackSourcesRef.current.clear();
-      playbackTimeRef.current = audioContextRef.current?.currentTime ?? 0;
+      stopAssistantPlayback();
+      setVoiceStatus("listening");
       return;
     }
 
@@ -253,6 +290,20 @@ export default function VoiceConsole({
     }
 
     const role = message.role;
+    if (role === "assistant" && suppressAssistantOutputRef.current) return;
+    if (role === "user") {
+      suppressAssistantOutputRef.current = false;
+      if (sessionIdleTimerRef.current !== null) {
+        window.clearTimeout(sessionIdleTimerRef.current);
+        sessionIdleTimerRef.current = null;
+      }
+      if (awaitingNewLiveThreadRef.current) {
+        setMessages([]);
+        setInteractionId(null);
+        transcriptMessageIdsRef.current = { user: null, assistant: null };
+        awaitingNewLiveThreadRef.current = false;
+      }
+    }
     const id = transcriptMessageIdsRef.current[role] ?? `live-${++messageSequenceRef.current}`;
     if (!transcriptMessageIdsRef.current[role]) {
       transcriptMessageIdsRef.current[role] = id;
@@ -270,8 +321,168 @@ export default function VoiceConsole({
     });
     if (message.finished) {
       transcriptMessageIdsRef.current[role] = null;
+      if (role === "user") {
+        sessionIdleTimerRef.current = window.setTimeout(() => {
+          sessionIdleTimerRef.current = null;
+          if (liveSocketRef.current) rotateLiveSessionRef.current();
+        }, 45_000);
+      }
     }
-  }, [stopLiveAudio]);
+  }, [stopAssistantPlayback, stopLiveAudio]);
+
+  const connectLiveAudioSocket = useCallback(async (attempt: number) => {
+    const ticket = await createWebSocketTicket();
+    if (attempt !== startAttemptRef.current) return null;
+
+    const audioSocket = new WebSocket(AUDIO_WS_URL);
+    audioSocket.binaryType = "arraybuffer";
+    pendingSocketRef.current = audioSocket;
+    await new Promise<void>((resolve, reject) => {
+      let ready = false;
+      let settled = false;
+      const timeout = window.setTimeout(() => {
+        fail(new Error("Timed out connecting to Gemini live audio."));
+      }, 20_000);
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeout);
+        if (pendingSocketRef.current === audioSocket) pendingSocketRef.current = null;
+        if (audioSocket.readyState < WebSocket.CLOSING) {
+          audioSocket.close(1000, "Audio connection failed");
+        }
+        reject(error);
+      };
+
+      audioSocket.onopen = () => {
+        if (attempt !== startAttemptRef.current) {
+          fail(new Error("Audio connection was canceled."));
+          return;
+        }
+        try {
+          audioSocket.send(JSON.stringify({
+            type: "start",
+            ticket,
+            system_prompt: systemPrompt,
+          }));
+        } catch {
+          fail(new Error("Could not initialize FRIDAY's live-audio session."));
+        }
+      };
+      audioSocket.onmessage = (event: MessageEvent<unknown>) => {
+        if (typeof event.data === "string") {
+          let payload: unknown;
+          try {
+            payload = JSON.parse(event.data);
+          } catch {
+            fail(new Error("FRIDAY received an invalid live-audio message."));
+            return;
+          }
+          if (
+            typeof payload === "object" &&
+            payload !== null &&
+            "type" in payload &&
+            payload.type === "ready"
+          ) {
+            if (!settled) {
+              ready = true;
+              settled = true;
+              window.clearTimeout(timeout);
+              if (pendingSocketRef.current === audioSocket) {
+                pendingSocketRef.current = null;
+              }
+              liveSocketRef.current = audioSocket;
+              resolve();
+            }
+            return;
+          }
+          if (
+            !ready &&
+            typeof payload === "object" &&
+            payload !== null &&
+            "type" in payload &&
+            payload.type === "error"
+          ) {
+            const errorMessage = "message" in payload && typeof payload.message === "string"
+              ? payload.message
+              : "Could not start real-time audio.";
+            fail(new Error(errorMessage));
+            return;
+          }
+          if (audioSocket === liveSocketRef.current) {
+            handleLiveAudioMessage(payload);
+          }
+          return;
+        }
+        if (audioSocket === liveSocketRef.current) {
+          handleLiveAudioMessage(event.data);
+        }
+      };
+      audioSocket.onerror = () => {
+        if (!ready) {
+          fail(new Error("Could not connect to FRIDAY's live-audio WebSocket."));
+        } else if (liveSocketRef.current === audioSocket) {
+          setError("The live-audio WebSocket encountered a connection error.");
+          stopLiveAudio();
+          setVoiceStatus("error");
+        }
+      };
+      audioSocket.onclose = () => {
+        if (!ready) {
+          fail(new Error("FRIDAY closed the live-audio connection before it was ready."));
+        } else if (liveSocketRef.current === audioSocket) {
+          stopLiveAudio();
+          setError("The live-audio connection closed.");
+          setVoiceStatus("error");
+        }
+      };
+    });
+
+    if (attempt !== startAttemptRef.current) {
+      if (liveSocketRef.current === audioSocket) liveSocketRef.current = null;
+      audioSocket.close(1000, "Audio connection canceled");
+      return null;
+    }
+    return audioSocket;
+  }, [handleLiveAudioMessage, stopLiveAudio, systemPrompt]);
+
+  const rotateLiveAudioSession = useCallback(async () => {
+    const oldSocket = liveSocketRef.current;
+    if (!oldSocket || !audioContextRef.current) return;
+    const attempt = startAttemptRef.current;
+    for (const source of playbackSourcesRef.current) {
+      try {
+        source.stop();
+      } catch {
+        console.warn("Could not stop a completed audio playback source.");
+      }
+    }
+    playbackSourcesRef.current.clear();
+    playbackTimeRef.current = audioContextRef.current.currentTime;
+
+    try {
+      const nextSocket = await connectLiveAudioSocket(attempt);
+      if (!nextSocket || attempt !== startAttemptRef.current) return;
+      if (oldSocket !== nextSocket && oldSocket.readyState < WebSocket.CLOSING) {
+        oldSocket.close(1000, "Starting a new conversation after inactivity");
+      }
+      awaitingNewLiveThreadRef.current = true;
+      transcriptMessageIdsRef.current = { user: null, assistant: null };
+      setInteractionId(null);
+    } catch (rotationError) {
+      if (attempt !== startAttemptRef.current) return;
+      stopLiveAudio();
+      setError(
+        rotationError instanceof Error
+          ? rotationError.message
+          : "Could not start a new live-audio conversation.",
+      );
+      setVoiceStatus("error");
+    }
+  }, [connectLiveAudioSocket, stopLiveAudio]);
+  rotateLiveSessionRef.current = () => {
+    void rotateLiveAudioSession();
+  };
 
   const startLiveAudio = async () => {
     if (!connected) {
@@ -316,93 +527,11 @@ export default function VoiceConsole({
         return;
       }
 
-      const ticket = await createWebSocketTicket();
-      if (attempt !== startAttemptRef.current) {
+      const audioSocket = await connectLiveAudioSocket(attempt);
+      if (!audioSocket) {
         releaseAudioResources(audioStream, context);
         return;
       }
-
-      const audioSocket = new WebSocket(AUDIO_WS_URL);
-      audioSocket.binaryType = "arraybuffer";
-      liveSocketRef.current = audioSocket;
-      await new Promise<void>((resolve, reject) => {
-        let ready = false;
-        const timeout = window.setTimeout(() => {
-          reject(new Error("Timed out connecting to Gemini live audio."));
-        }, 20_000);
-        const fail = (error: Error) => {
-          window.clearTimeout(timeout);
-          reject(error);
-        };
-
-        audioSocket.onopen = () => {
-          try {
-            audioSocket.send(JSON.stringify({
-              type: "start",
-              ticket,
-              system_prompt: systemPrompt,
-            }));
-          } catch {
-            fail(new Error("Could not initialize FRIDAY's live-audio session."));
-          }
-        };
-        audioSocket.onmessage = (event: MessageEvent<unknown>) => {
-          if (typeof event.data === "string") {
-            let payload: unknown;
-            try {
-              payload = JSON.parse(event.data);
-            } catch {
-              fail(new Error("FRIDAY received an invalid live-audio message."));
-              return;
-            }
-            if (
-              typeof payload === "object" &&
-              payload !== null &&
-              "type" in payload &&
-              payload.type === "ready"
-            ) {
-              ready = true;
-              window.clearTimeout(timeout);
-              resolve();
-              return;
-            }
-            handleLiveAudioMessage(payload);
-            if (
-              !ready &&
-              typeof payload === "object" &&
-              payload !== null &&
-              "type" in payload &&
-              payload.type === "error"
-            ) {
-              const errorMessage = "message" in payload && typeof payload.message === "string"
-                ? payload.message
-                : "Could not start real-time audio.";
-              fail(new Error(errorMessage));
-            }
-            return;
-          }
-          handleLiveAudioMessage(event.data);
-        };
-        audioSocket.onerror = () => {
-          if (!ready) {
-            fail(new Error("Could not connect to FRIDAY's live-audio WebSocket."));
-          } else {
-            setError("The live-audio WebSocket encountered a connection error.");
-            stopLiveAudio();
-            setVoiceStatus("error");
-          }
-        };
-        audioSocket.onclose = () => {
-          if (!ready) {
-            fail(new Error("FRIDAY closed the live-audio connection before it was ready."));
-          } else if (liveSocketRef.current === audioSocket) {
-            stopLiveAudio();
-            setError("The live-audio connection closed.");
-            setVoiceStatus("error");
-          }
-        };
-      });
-
       if (attempt !== startAttemptRef.current) {
         releaseAudioResources(audioStream, context);
         return;
@@ -415,11 +544,30 @@ export default function VoiceConsole({
       muteGain = audioMuteGain;
       audioMuteGain.gain.value = 0;
       audioProcessor.onaudioprocess = (event) => {
-        if (attempt !== startAttemptRef.current || audioSocket.readyState !== WebSocket.OPEN) return;
-        const pcm = encodePcm16(event.inputBuffer.getChannelData(0), audioContext.sampleRate);
+        const activeSocket = liveSocketRef.current;
+        if (
+          attempt !== startAttemptRef.current ||
+          !activeSocket ||
+          activeSocket.readyState !== WebSocket.OPEN
+        ) return;
+        const input = event.inputBuffer.getChannelData(0);
+        if (playbackSourcesRef.current.size > 0) {
+          let energy = 0;
+          for (const sample of input) energy += sample * sample;
+          const rms = Math.sqrt(energy / input.length);
+          bargeInFramesRef.current = rms >= 0.035 ? bargeInFramesRef.current + 1 : 0;
+          if (bargeInFramesRef.current >= 2) {
+            bargeInFramesRef.current = 0;
+            stopAssistantPlayback();
+            setVoiceStatus("listening");
+          }
+        } else {
+          bargeInFramesRef.current = 0;
+        }
+        const pcm = encodePcm16(input, audioContext.sampleRate);
         if (pcm.byteLength > 0) {
           try {
-            audioSocket.send(pcm);
+            activeSocket.send(pcm);
           } catch {
             setError("Could not send microphone audio to FRIDAY.");
             stopLiveAudio();
@@ -435,6 +583,8 @@ export default function VoiceConsole({
       audioContextRef.current = audioContext;
       processorRef.current = audioProcessor;
       muteGainRef.current = audioMuteGain;
+      suppressAssistantOutputRef.current = false;
+      bargeInFramesRef.current = 0;
       setVoiceStatus("listening");
     } catch (startError) {
       if (attempt !== startAttemptRef.current) {
@@ -451,13 +601,23 @@ export default function VoiceConsole({
   const toggleMicrophone = () => {
     if (voiceStatus === "listening" || voiceStatus === "connecting") {
       stopLiveAudio();
+      window.speechSynthesis?.cancel();
       setError("");
       setVoiceStatus("ready");
       return;
     }
-    if (voiceStatus !== "processing" && !editingMessageId) {
-      void startLiveAudio();
+    if (editingMessageId) return;
+    if (voiceStatus === "processing") {
+      const request = activeRequestRef.current;
+      if (!request) return;
+      request.abort();
+      activeRequestRef.current = null;
+      requestSequenceRef.current += 1;
+      window.speechSynthesis?.cancel();
+      setVoiceStatus("ready");
     }
+    window.speechSynthesis?.cancel();
+    void startLiveAudio();
   };
 
   const runCommand = useCallback(async (rawCommand: string) => {
@@ -487,10 +647,21 @@ export default function VoiceConsole({
       return;
     }
 
+    const now = Date.now();
+    const startsNewThread =
+      !editedMessage &&
+      lastCommandInputAtRef.current !== null &&
+      now - lastCommandInputAtRef.current >= 45_000;
+    if (!editedMessage) lastCommandInputAtRef.current = now;
+    if (startsNewThread) {
+      setMessages([]);
+      setInteractionId(null);
+    }
+
     const userMessageId = editedMessage?.id ?? String(++messageSequenceRef.current);
     const previousInteractionId = editedMessage
       ? editedMessage.previousInteractionId ?? null
-      : interactionId;
+      : startsNewThread ? null : interactionId;
 
     setCommand("");
     setError("");
@@ -658,12 +829,17 @@ export default function VoiceConsole({
     if (!editedMessage) {
       setMessages((previous) => previous.map((item) =>
         item.id === userMessageId
-          ? { ...item, editable: true, previousInteractionId: interactionId }
+          ? { ...item, editable: true, previousInteractionId }
           : item
       ));
     }
+    const request = new AbortController();
+    const requestSequence = ++requestSequenceRef.current;
+    activeRequestRef.current = request;
     try {
-      const result = await onSend(message, previousInteractionId);
+      const result = await onSend(message, previousInteractionId, request.signal);
+      if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
+      if (activeRequestRef.current === request) activeRequestRef.current = null;
       setInteractionId(result.interaction_id);
       if (result.history_saved === false) {
         setError("Reply delivered, but chat history could not be saved. Check the backend database connection.");
@@ -680,6 +856,8 @@ export default function VoiceConsole({
       setVoiceStatus("ready");
       if (speakReplies) speak(result.reply, speechLanguage);
     } catch (sendError) {
+      if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
+      if (activeRequestRef.current === request) activeRequestRef.current = null;
       const detail =
         sendError instanceof Error
           ? sendError.message
@@ -700,6 +878,7 @@ export default function VoiceConsole({
     onSend,
     speakReplies,
     speechLanguage,
+    stopLiveAudio,
   ]);
 
   useEffect(() => {
@@ -726,6 +905,7 @@ export default function VoiceConsole({
   const startNewChat = () => {
     stopLiveAudio();
     window.speechSynthesis?.cancel();
+    lastCommandInputAtRef.current = null;
     setCommand("");
     setMessages([]);
     setInteractionId(null);
@@ -735,127 +915,129 @@ export default function VoiceConsole({
   };
 
   return (
-    <section className={`voice-console ${hasConversation ? "has-conversation" : ""}`}>
-      <div
-        className={`friday-orb ${voiceStatus === "listening" ? "is-listening" : ""} ${voiceStatus === "processing" ? "is-processing" : ""}`}
-        aria-label="FRIDAY assistant"
-      >
-        <div className="orb-ring orb-ring-one" />
-        <div className="orb-ring orb-ring-two" />
-        <div className="orb-ring orb-ring-three" />
-        <div className="orb-particle particle-one" />
-        <div className="orb-particle particle-two" />
-        <div className="orb-particle particle-three" />
-        <Image
-          src="/logo.png"
-          alt="FRIDAY assistant logo"
-          width={264}
-          height={264}
-          className="orb-logo"
-        />
-      </div>
-
-      {voiceStatus === "listening" ? (
-        <div className="voice-activity" role="status" aria-label="FRIDAY is listening">
-          <div className="voice-wave" aria-hidden="true">
-            {[0, 1, 2, 3, 4, 5, 6].map((bar) => (
-              <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
-            ))}
+    <section className={`voice-console ${hasConversation ? "has-conversation" : ""} ${visible ? "" : "voice-console-background"}`}>
+      {visible && (
+        <>
+          <div
+            className={`friday-orb ${voiceStatus === "listening" ? "is-listening" : ""} ${voiceStatus === "processing" ? "is-processing" : ""}`}
+            aria-label="FRIDAY assistant"
+          >
+            <div className="orb-ring orb-ring-one" />
+            <div className="orb-ring orb-ring-two" />
+            <div className="orb-ring orb-ring-three" />
+            <div className="orb-particle particle-one" />
+            <div className="orb-particle particle-two" />
+            <div className="orb-particle particle-three" />
+            <Image
+              src="/logo.png"
+              alt="FRIDAY assistant logo"
+              width={264}
+              height={264}
+              className="orb-logo"
+            />
           </div>
-          <span className="voice-activity-label">LIVE AUDIO CONNECTED</span>
-        </div>
-      ) : (
-        <div className="console-guidance">
-          <p className="voice-instruction">
-            {voiceStatus === "connecting"
-              ? "Connecting live audio…"
-              : voiceStatus === "processing"
-                ? generatingImage ? "FRIDAY is submitting your image prompt to ChatGPT" : "FRIDAY is working on it"
-                : voiceStatus === "error"
-                  ? "FRIDAY is ready for text messages"
-                  : "Type a message or start live audio"}
-          </p>
-          <p className="voice-hint">
-            {voiceStatus === "connecting"
-              ? "Allow microphone access and keep this connection open."
-              : "Text chat works normally when the microphone is off."}
-          </p>
-        </div>
-      )}
-
-      {hasConversation && (
-        <div
-          ref={conversationRef}
-          className="console-conversation"
-          role="log"
-          aria-label="Conversation with FRIDAY"
-          aria-live="polite"
-          aria-relevant="additions text"
-        >
-          {messages.map((message) => (
-            <div
-              key={message.id}
-              className={`console-message ${message.role === "assistant" ? "assistant" : "user"}`}
-            >
-              <div className="console-message-header">
-                <span>{message.role === "assistant" ? "FRIDAY" : "YOU"}</span>
-                {message.role === "assistant" && (
-                  <button
-                    type="button"
-                    className="console-message-copy"
-                    onClick={() => void copyMessage(message)}
-                    aria-label={copiedMessageId === message.id ? "FRIDAY reply copied" : "Copy FRIDAY reply"}
-                    title={copiedMessageId === message.id ? "Copied" : "Copy reply"}
-                  >
-                    <Icon name="copy" size={12} />
-                    {copiedMessageId === message.id ? "Copied" : "Copy"}
-                  </button>
-                )}
-                {message.role === "user" && message.editable && (
-                  <button
-                    type="button"
-                    className="console-message-edit"
-                    disabled={voiceStatus === "processing" || voiceStatus === "listening"}
-                    aria-label="Edit and regenerate this message"
-                    title="Edit and regenerate"
-                    onClick={() => {
-                      setCommand(message.content);
-                      setEditingMessageId(message.id);
-                      setError("");
-                      commandInputRef.current?.focus();
-                    }}
-                  >
-                    <Icon name="edit" size={13} />
-                    Edit
-                  </button>
-                )}
+          {voiceStatus === "listening" ? (
+            <div className="voice-activity" role="status" aria-label="FRIDAY is listening">
+              <div className="voice-wave" aria-hidden="true">
+                {[0, 1, 2, 3, 4, 5, 6].map((bar) => (
+                  <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
+                ))}
               </div>
-              {message.role === "assistant" ? (
-                <>
-                  <FormattedResponse content={message.content} />
-                  {message.image && (
-                    <GeneratedImageOutput
-                      src={message.image}
-                      alt="Image generated from your prompt"
-                    />
-                  )}
-                </>
-              ) : <p>{message.content}</p>}
+              <span className="voice-activity-label">LIVE AUDIO CONNECTED</span>
             </div>
-          ))}
-          {voiceStatus === "processing" && (
-            <div className="console-message assistant console-thinking">
-              <div className="console-message-header"><span>FRIDAY</span></div>
-              <p>{generatingImage ? "Opening ChatGPT and submitting your prompt…" : "Thinking…"}</p>
+          ) : (
+            <div className="console-guidance">
+              <p className="voice-instruction">
+                {voiceStatus === "connecting"
+                  ? "Connecting live audio…"
+                  : voiceStatus === "processing"
+                    ? generatingImage ? "FRIDAY is submitting your image prompt to ChatGPT" : "FRIDAY is working on it"
+                    : voiceStatus === "error"
+                      ? "FRIDAY is ready for text messages"
+                      : "Type a message or start live audio"}
+              </p>
+              <p className="voice-hint">
+                {voiceStatus === "connecting"
+                  ? "Allow microphone access and keep this connection open."
+                  : "Text chat works normally when the microphone is off."}
+              </p>
             </div>
           )}
-        </div>
-      )}
-      {error && <p className="console-error" role="alert">{error}</p>}
-      {editingMessageId && (
-        <p className="console-edit-note" role="status">
-          Regenerating replaces this reply and removes later messages in the current chat.
-        </p>
+          {hasConversation && (
+            <div
+              ref={conversationRef}
+              className="console-conversation"
+              role="log"
+              aria-label="Conversation with FRIDAY"
+              aria-live="polite"
+              aria-relevant="additions text"
+            >
+              {messages.map((message) => (
+                <div
+                  key={message.id}
+                  className={`console-message ${message.role === "assistant" ? "assistant" : "user"}`}
+                >
+                  <div className="console-message-header">
+                    <span>{message.role === "assistant" ? "FRIDAY" : "YOU"}</span>
+                    {message.role === "assistant" && (
+                      <button
+                        type="button"
+                        className="console-message-copy"
+                        onClick={() => void copyMessage(message)}
+                        aria-label={copiedMessageId === message.id ? "FRIDAY reply copied" : "Copy FRIDAY reply"}
+                        title={copiedMessageId === message.id ? "Copied" : "Copy reply"}
+                      >
+                        <Icon name="copy" size={12} />
+                        {copiedMessageId === message.id ? "Copied" : "Copy"}
+                      </button>
+                    )}
+                    {message.role === "user" && message.editable && (
+                      <button
+                        type="button"
+                        className="console-message-edit"
+                        disabled={voiceStatus === "processing" || voiceStatus === "listening"}
+                        aria-label="Edit and regenerate this message"
+                        title="Edit and regenerate"
+                        onClick={() => {
+                          setCommand(message.content);
+                          setEditingMessageId(message.id);
+                          setError("");
+                          commandInputRef.current?.focus();
+                        }}
+                      >
+                        <Icon name="edit" size={13} />
+                        Edit
+                      </button>
+                    )}
+                  </div>
+                  {message.role === "assistant" ? (
+                    <>
+                      <FormattedResponse content={message.content} />
+                      {message.image && (
+                        <GeneratedImageOutput
+                          src={message.image}
+                          alt="Image generated from your prompt"
+                        />
+                      )}
+                    </>
+                  ) : <p>{message.content}</p>}
+                </div>
+              ))}
+              {voiceStatus === "processing" && (
+                <div className="console-message assistant console-thinking">
+                  <div className="console-message-header"><span>FRIDAY</span></div>
+                  <p>{generatingImage ? "Opening ChatGPT and submitting your prompt…" : "Thinking…"}</p>
+                </div>
+              )}
+            </div>
+          )}
+          {error && <p className="console-error" role="alert">{error}</p>}
+          {editingMessageId && (
+            <p className="console-edit-note" role="status">
+              Regenerating replaces this reply and removes later messages in the current chat.
+            </p>
+          )}
+        </>
       )}
 
       <form className="command-form" onSubmit={submit}>
@@ -868,6 +1050,15 @@ export default function VoiceConsole({
           aria-label="Message FRIDAY"
           disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening"}
         />
+        {voiceStatus === "listening" && (
+          <div className="command-listening-indicator" role="status" aria-label="Listening">
+            <div className="voice-wave" aria-hidden="true">
+              {[0, 1, 2, 3, 4].map((bar) => (
+                <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
+              ))}
+            </div>
+          </div>
+        )}
         {editingMessageId && (
           <button
             type="button"
@@ -890,9 +1081,12 @@ export default function VoiceConsole({
           aria-label={voiceStatus === "listening" || voiceStatus === "connecting" ? "Stop live audio" : "Start live audio"}
           aria-pressed={voiceStatus === "listening" || voiceStatus === "connecting"}
           title={voiceStatus === "listening" || voiceStatus === "connecting" ? "Stop live audio" : "Start live audio"}
-          disabled={voiceStatus === "processing" || editingMessageId !== null}
+          disabled={
+            (voiceStatus === "processing" && activeRequestRef.current === null) ||
+            editingMessageId !== null
+          }
         >
-          <Icon name={voiceStatus === "listening" || voiceStatus === "connecting" ? "micOff" : "mic"} size={18} />
+          <Icon name={voiceStatus === "listening" || voiceStatus === "connecting" ? "close" : "mic"} size={18} />
         </button>
         <button
           type="submit"

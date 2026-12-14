@@ -91,7 +91,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .main-content-wide { width: min(1800px, 100%); }
 
 .console-home { min-height: 0; height: 100%; flex: 1; position: relative; display: flex; justify-content: center; align-items: center; overflow: hidden; padding: 10px 0 105px; }
+.console-home-background { display: contents; }
 .voice-console { width: min(100%, 440px); max-height: 100%; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.voice-console-background { display: contents; }
 .voice-console.has-conversation { width: 100%; }
 .voice-console.has-conversation .friday-orb,
 .voice-console.has-conversation .console-guidance,
@@ -146,6 +148,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .command-form-icon { color: #6bcde0; flex: 0 0 auto; }
 .command-form input { min-width: 0; flex: 1; height: 39px; border: 0; outline: none; color: #e8f5ff; background: transparent; font-size: 13px; }
 .command-form input::placeholder { color: #7186a8; }
+.command-listening-indicator { display: flex; align-items: center; justify-content: center; width: 44px; height: 37px; flex: 0 0 auto; color: var(--cyan); }
+.command-listening-indicator .voice-wave { height: 27px; gap: 3px; }
+.command-listening-indicator .voice-wave span { width: 3px; height: 7px; }
+.command-listening-indicator .voice-wave span:nth-child(2n) { height: 13px; }
+.command-listening-indicator .voice-wave span:nth-child(3n) { height: 19px; }
 .command-cancel-edit { display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 auto; border: 1px solid rgba(239, 82, 113, .3); border-radius: 8px; color: #ff9aab; background: rgba(200, 62, 93, .1); }
 .command-cancel-edit:hover { border-color: rgba(239, 82, 113, .65); background: rgba(200, 62, 93, .22); }
 .command-mic { display: grid; place-items: center; width: 37px; height: 37px; flex: 0 0 auto; border: 1px solid rgba(68, 191, 227, .2); border-radius: 9px; color: #80ddec; background: rgba(17, 50, 79, .65); transition: color .18s ease, background .18s ease, border-color .18s ease; }

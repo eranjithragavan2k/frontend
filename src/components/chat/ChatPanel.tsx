@@ -7,6 +7,7 @@ import FormattedResponse from "@/components/ui/FormattedResponse";
 import GeneratedImageOutput from "@/components/ui/GeneratedImageOutput";
 import { submitChatGPTImagePrompt, type ChatResponse } from "@/lib/api";
 import { getImageGenerationPrompt } from "@/lib/imageGeneration";
+import usePersistentDraft from "@/hooks/usePersistentDraft";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -21,18 +22,21 @@ interface ChatMessage {
 interface Props {
   connected: boolean;
   geminiConfigured: boolean;
+  draftStorageKey: string;
   onSend: (
     message: string,
-    previousInteractionId: string | null
+    previousInteractionId: string | null,
+    signal?: AbortSignal,
   ) => Promise<ChatResponse>;
 }
 
 export default function ChatPanel({
   connected,
   geminiConfigured,
+  draftStorageKey,
   onSend,
 }: Props) {
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = usePersistentDraft(draftStorageKey);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -40,6 +44,10 @@ export default function ChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastInputAtRef = useRef<number | null>(null);
+  const activeRequestRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => activeRequestRef.current?.abort(), []);
 
   useEffect(() => {
     const chatScroll = chatScrollRef.current;
@@ -82,6 +90,16 @@ export default function ChatPanel({
       return;
     }
 
+    const now = Date.now();
+    const startsNewThread =
+      lastInputAtRef.current !== null &&
+      now - lastInputAtRef.current >= 45_000;
+    lastInputAtRef.current = now;
+    if (startsNewThread) {
+      setMessages([]);
+      setInteractionId(null);
+    }
+
     setMessages((previous) => [
       ...previous,
       { role: "user" as const, content: value },
@@ -90,6 +108,8 @@ export default function ChatPanel({
     setError(null);
     setSending(true);
     if (imagePrompt !== null) setGeneratingImage(true);
+    const request = new AbortController();
+    activeRequestRef.current = request;
 
     try {
       if (imagePrompt !== null) {
@@ -102,7 +122,12 @@ export default function ChatPanel({
           },
         ].slice(-40));
       } else {
-        const result = await onSend(value, interactionId);
+        const result = await onSend(
+          value,
+          startsNewThread ? null : interactionId,
+          request.signal,
+        );
+        if (request.signal.aborted) return;
         setInteractionId(result.interaction_id);
         if (result.history_saved === false) {
           setError("Reply delivered, but chat history could not be saved. Check the backend database connection.");
@@ -126,14 +151,18 @@ export default function ChatPanel({
         }, 12);
       }
     } catch (sendError) {
+      if (request.signal.aborted) return;
       setError(
         sendError instanceof Error
           ? sendError.message
           : "FRIDAY could not send that message."
       );
     } finally {
-      setSending(false);
-      setGeneratingImage(false);
+      if (activeRequestRef.current === request) {
+        activeRequestRef.current = null;
+        setSending(false);
+        setGeneratingImage(false);
+      }
     }
   };
 

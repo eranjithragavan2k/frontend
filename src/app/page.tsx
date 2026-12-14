@@ -226,8 +226,12 @@ export default function Home() {
   }, [drawerOpen]);
 
   const handleSend = useCallback(
-    async (message: string, previousInteractionId: string | null) => {
-      return sendChatMessage(message, previousInteractionId, systemPrompt);
+    async (
+      message: string,
+      previousInteractionId: string | null,
+      signal?: AbortSignal,
+    ) => {
+      return sendChatMessage(message, previousInteractionId, systemPrompt, signal);
     },
     [systemPrompt],
   );
@@ -283,36 +287,9 @@ export default function Home() {
   const renderFeature = () => {
     switch (activeFeature) {
       case "home":
-        return (
-          <div className="console-home">
-            <VoiceConsole
-              connected={backendStatus === "online"}
-              geminiConfigured={geminiConfigured}
-              applications={applications}
-              speechLanguage={speechLanguage}
-              speakReplies={speakReplies}
-              systemPrompt={systemPrompt}
-              onSend={handleSend}
-              onOpenApplication={handleOpenApplication}
-              onRadioChange={handleRadioChange}
-              onConnectDevice={handleConnectDevice}
-            />
-            <nav className="quick-actions" aria-label="Quick actions">
-              {([
-                ["website", "globe", "Website Analyzer"],
-                ["files", "upload", "File Upload"],
-                ["applications", "appWindow", "Applications"],
-              ] as const).map(([id, icon, label]) => (
-                <button key={id} type="button" className="quick-action" onClick={() => navigateToFeature(id)}>
-                  <Icon name={icon} size={22} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </nav>
-          </div>
-        );
+        return null;
       case "chat":
-        return <div className="content-narrow"><ChatPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} onSend={handleSend} /></div>;
+        return <div className="content-narrow"><ChatPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draftStorageKey={`friday-chat-draft:${currentUser.id}`} onSend={handleSend} /></div>;
       case "history":
         return <HistoryPanel />;
       case "image":
@@ -404,7 +381,37 @@ export default function Home() {
             <span className={`backend-pill ${backendStatus}`}><i />{backendStatus === "online" ? "Backend online" : backendStatus === "checking" ? "Connecting" : "Backend offline"}</span>
           </div>
         )}
-        {renderFeature()}
+        <div className={`console-home ${activeFeature !== "home" ? "console-home-background" : ""}`}>
+          <VoiceConsole
+            visible={activeFeature === "home"}
+            connected={backendStatus === "online"}
+            geminiConfigured={geminiConfigured}
+            applications={applications}
+            speechLanguage={speechLanguage}
+            speakReplies={speakReplies}
+            systemPrompt={systemPrompt}
+            draftStorageKey={`friday-console-draft:${currentUser.id}`}
+            onSend={handleSend}
+            onOpenApplication={handleOpenApplication}
+            onRadioChange={handleRadioChange}
+            onConnectDevice={handleConnectDevice}
+          />
+          {activeFeature === "home" && (
+            <nav className="quick-actions" aria-label="Quick actions">
+              {([
+                ["website", "globe", "Website Analyzer"],
+                ["files", "upload", "File Upload"],
+                ["applications", "appWindow", "Applications"],
+              ] as const).map(([id, icon, label]) => (
+                <button key={id} type="button" className="quick-action" onClick={() => navigateToFeature(id)}>
+                  <Icon name={icon} size={22} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+        </div>
+        {activeFeature !== "home" && renderFeature()}
       </div>
 
       <FeatureDrawer open={drawerOpen} active={activeFeature} onNavigate={(id) => { navigateToFeature(id); setDrawerOpen(false); }} onClose={() => setDrawerOpen(false)} />
