@@ -36,7 +36,9 @@ export default function AuthPanel({ checking, error, onAuthenticated }: Props) {
       onAuthenticated(user);
     } catch (requestFailure) {
       setRequestError(
-        requestFailure instanceof Error
+        mode === "login"
+          ? "User not found. Create an account."
+          : requestFailure instanceof Error
           ? requestFailure.message
           : "Authentication could not be completed."
       );
