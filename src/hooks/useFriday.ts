@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { WS_URL } from "@/lib/api";
+import { createWebSocketTicket, WS_URL } from "@/lib/api";
 
 export interface FridayEvent {
   type: string;
@@ -21,6 +21,15 @@ export function useFriday() {
 
     try {
       socket = new WebSocket(WS_URL);
+      socket.onopen = () => {
+        void createWebSocketTicket()
+          .then((ticket) => {
+            if (socket?.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify({ type: "authenticate", ticket }));
+            }
+          })
+          .catch(() => socket?.close(1008, "Sign-in is required."));
+      };
 
       socket.onmessage = (event) => {
         try {

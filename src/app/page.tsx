@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 
+import AuthPanel from "@/components/auth/AuthPanel";
 import ChatPanel from "@/components/chat/ChatPanel";
 import ApplicationsPanel from "@/components/features/ApplicationsPanel";
 import FileUploadPanel from "@/components/features/FileUploadPanel";
@@ -15,9 +16,9 @@ import WebsiteAnalyzerPanel from "@/components/features/WebsiteAnalyzerPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { checkBackend, getDesktopApplications, openDesktopApplication, sendChatMessage, setRadio, connectSavedDevice } from "@/lib/api";
+import { ApiRequestError, checkBackend, getCurrentAccount, getDesktopApplications, logoutAccount, openDesktopApplication, sendChatMessage, setRadio, connectSavedDevice } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
-import type { DesktopApplication } from "@/lib/api";
+import type { AuthUser, DesktopApplication } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
 
 const SPEAK_KEY = "friday-speak-replies-v1";
@@ -47,12 +48,48 @@ export default function Home() {
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [applications, setApplications] = useState<DesktopApplication[]>([]);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authError, setAuthError] = useState("");
   const [speakReplies, setSpeakReplies] = useState(false);
   const [speechLanguage, setSpeechLanguage] = useState("en-US");
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [clock, setClock] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const handleAuthExpired = () => {
+      setCurrentUser(null);
+      setAuthChecking(false);
+      setActiveFeature("home");
+      setAuthError("Your session expired after 48 hours without activity. Sign in again.");
+    };
+    window.addEventListener("friday:auth-expired", handleAuthExpired);
+    void getCurrentAccount()
+      .then((user) => {
+        if (active) {
+          setCurrentUser(user);
+          setAuthError("");
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setCurrentUser(null);
+          if (error instanceof ApiRequestError && error.status !== 401) {
+            setAuthError(error.message);
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+    return () => {
+      active = false;
+      window.removeEventListener("friday:auth-expired", handleAuthExpired);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -128,17 +165,28 @@ export default function Home() {
         return;
       }
 
-      try {
-        const apps = await getDesktopApplications();
-        if (active) setApplications(apps);
-      } catch {
-        if (active) setApplications([]);
-      }
     };
     void verify();
     const timer = window.setInterval(() => void verify(), 15_000);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setApplications([]);
+      return;
+    }
+
+    let active = true;
+    void getDesktopApplications()
+      .then((apps) => {
+        if (active) setApplications(apps);
+      })
+      .catch(() => {
+        if (active) setApplications([]);
+      });
+    return () => { active = false; };
+  }, [currentUser]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -183,6 +231,22 @@ export default function Home() {
     setActiveFeature(previousFeature);
     setNavigationHistory((history) => history.slice(0, -1));
   }, [navigationHistory]);
+  const handleAuthenticated = useCallback((user: AuthUser) => {
+    setCurrentUser(user);
+    setAuthChecking(false);
+    setAuthError("");
+    setActiveFeature("home");
+  }, []);
+  const handleLogout = useCallback(async () => {
+    try {
+      await logoutAccount();
+      setCurrentUser(null);
+      setActiveFeature("home");
+      setAuthError("");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Could not sign out.");
+    }
+  }, []);
 
   const feature = features.find((item) => item.id === activeFeature) ?? features[0];
   const title = activeFeature === "home" ? "FRIDAY Console" : feature.label;
@@ -240,6 +304,16 @@ export default function Home() {
     }
   };
 
+  if (authChecking || !currentUser) {
+    return (
+      <AuthPanel
+        checking={authChecking}
+        error={authError || (backendStatus === "offline" ? backendError : "")}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
   return (
     <main className="friday-app">
       <header className="topbar">
@@ -261,7 +335,11 @@ export default function Home() {
           <span className="topbar-divider" aria-hidden="true">/</span>
           <span className="topbar-page-title">{pageHeaderTitle}</span>
         </div>
-        <time className="topbar-clock">{clock}</time>
+        <div className="topbar-account">
+          <span className="topbar-account-email" title={currentUser.email}>{currentUser.email}</span>
+          <button type="button" className="topbar-signout" onClick={() => void handleLogout()}>Sign out</button>
+          <time className="topbar-clock">{clock}</time>
+        </div>
       </header>
 
       <div className={`main-content ${activeFeature === "home" ? "main-content-home" : ""} ${activeFeature === "chat" ? "main-content-wide" : ""}`}>
@@ -274,6 +352,9 @@ export default function Home() {
           <div className="connection-notice connection-notice-warning" role="status">
             <strong>Backend online; Gemini is not configured.</strong> Add GEMINI_API_KEY to backend/.env, then restart Uvicorn to enable AI replies.
           </div>
+        )}
+        {authError && (
+          <div className="connection-notice connection-notice-error" role="alert">{authError}</div>
         )}
         {activeFeature !== "home" && (
           <div className="feature-topline">

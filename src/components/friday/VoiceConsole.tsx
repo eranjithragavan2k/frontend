@@ -9,6 +9,7 @@ import FormattedResponse from "@/components/ui/FormattedResponse";
 import GeneratedImageOutput from "@/components/ui/GeneratedImageOutput";
 import {
   AUDIO_WS_URL,
+  createWebSocketTicket,
   submitChatGPTImagePrompt,
   type ChatResponse,
   type DesktopApplication,
@@ -315,6 +316,12 @@ export default function VoiceConsole({
         return;
       }
 
+      const ticket = await createWebSocketTicket();
+      if (attempt !== startAttemptRef.current) {
+        releaseAudioResources(audioStream, context);
+        return;
+      }
+
       const audioSocket = new WebSocket(AUDIO_WS_URL);
       audioSocket.binaryType = "arraybuffer";
       liveSocketRef.current = audioSocket;
@@ -332,6 +339,7 @@ export default function VoiceConsole({
           try {
             audioSocket.send(JSON.stringify({
               type: "start",
+              ticket,
               system_prompt: systemPrompt,
             }));
           } catch {

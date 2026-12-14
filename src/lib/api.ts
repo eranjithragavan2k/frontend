@@ -110,6 +110,11 @@ export interface HealthResponse {
   timestamp: string;
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
 export interface ChatResponse {
   reply: string;
   model: string;
@@ -215,6 +220,24 @@ export interface OptimizeSystemPromptResponse {
 // API ERROR HANDLING
 // ==========================================
 
+export class ApiRequestError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
+let lastUserActivityAt = 0;
+if (typeof window !== "undefined") {
+  const markUserActivity = () => {
+    lastUserActivityAt = Date.now();
+  };
+  window.addEventListener("pointerdown", markUserActivity, { passive: true });
+  window.addEventListener("keydown", markUserActivity);
+  window.addEventListener("touchstart", markUserActivity, { passive: true });
+  window.addEventListener("wheel", markUserActivity, { passive: true });
+}
+
 async function getErrorMessage(
   response: Response
 ): Promise<string> {
@@ -270,6 +293,9 @@ export async function apiRequest<T>(
     : `/${endpoint}`;
 
   const headers = new Headers(options.headers);
+  if (Date.now() - lastUserActivityAt < 15 * 60 * 1000) {
+    headers.set("X-Friday-User-Activity", "true");
+  }
 
   // Do not set JSON content type for FormData.
   if (
@@ -296,13 +322,21 @@ export async function apiRequest<T>(
         headers,
         signal: controller.signal,
         cache: "no-store",
-        credentials: "omit",
+        credentials: "include",
       }
     );
 
     if (!response.ok) {
-      throw new Error(
-        await getErrorMessage(response)
+      if (
+        response.status === 401 &&
+        !/^\/api\/auth\/(login|register|me)$/.test(normalizedEndpoint) &&
+        typeof window !== "undefined"
+      ) {
+        window.dispatchEvent(new Event("friday:auth-expired"));
+      }
+      throw new ApiRequestError(
+        await getErrorMessage(response),
+        response.status
       );
     }
 
@@ -367,6 +401,56 @@ export async function checkBackend(): Promise<HealthResponse> {
     },
     30_000
   );
+}
+
+export async function registerAccount(
+  email: string,
+  password: string
+): Promise<AuthUser> {
+  const result = await apiRequest<{ user: AuthUser }>(
+    "/api/auth/register",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }
+  );
+  return result.user;
+}
+
+export async function loginAccount(
+  email: string,
+  password: string
+): Promise<AuthUser> {
+  const result = await apiRequest<{ user: AuthUser }>(
+    "/api/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }
+  );
+  return result.user;
+}
+
+export async function getCurrentAccount(): Promise<AuthUser> {
+  const result = await apiRequest<{ user: AuthUser }>(
+    "/api/auth/me"
+  );
+  return result.user;
+}
+
+export async function logoutAccount(): Promise<void> {
+  await apiRequest<void>(
+    "/api/auth/logout",
+    { method: "POST" }
+  );
+}
+
+export async function createWebSocketTicket(): Promise<string> {
+  const result = await apiRequest<{ ticket: string }>(
+    "/api/auth/websocket-ticket",
+    { method: "POST" }
+  );
+  return result.ticket;
 }
 
 // ==========================================
@@ -809,7 +893,13 @@ export function connectFridayWebSocket(
   const socket = new WebSocket(WS_URL);
 
   socket.onopen = () => {
-    onOpen?.();
+    void createWebSocketTicket()
+      .then((ticket) => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        socket.send(JSON.stringify({ type: "authenticate", ticket }));
+        onOpen?.();
+      })
+      .catch(() => socket.close(1008, "Sign-in is required."));
   };
 
   socket.onmessage = (event) => {
