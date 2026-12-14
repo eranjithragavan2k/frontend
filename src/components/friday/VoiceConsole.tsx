@@ -301,7 +301,7 @@ export default function VoiceConsole({
       const audioContext = new AudioContext();
       context = audioContext;
       await audioContext.resume();
-      stream = await navigator.mediaDevices.getUserMedia({
+      const audioStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           echoCancellation: true,
@@ -309,8 +309,9 @@ export default function VoiceConsole({
           autoGainControl: true,
         },
       });
+      stream = audioStream;
       if (attempt !== startAttemptRef.current) {
-        releaseAudioResources(stream, context);
+        releaseAudioResources(audioStream, context);
         return;
       }
 
@@ -328,10 +329,14 @@ export default function VoiceConsole({
         };
 
         audioSocket.onopen = () => {
-          audioSocket.send(JSON.stringify({
-            type: "start",
-            system_prompt: systemPrompt,
-          }));
+          try {
+            audioSocket.send(JSON.stringify({
+              type: "start",
+              system_prompt: systemPrompt,
+            }));
+          } catch {
+            fail(new Error("Could not initialize FRIDAY's live-audio session."));
+          }
         };
         audioSocket.onmessage = (event: MessageEvent<unknown>) => {
           if (typeof event.data === "string") {
@@ -391,27 +396,37 @@ export default function VoiceConsole({
       });
 
       if (attempt !== startAttemptRef.current) {
-        releaseAudioResources(stream, context);
+        releaseAudioResources(audioStream, context);
         return;
       }
 
-      const source = audioContext.createMediaStreamSource(stream);
-      processor = audioContext.createScriptProcessor(4096, 1, 1);
-      muteGain = audioContext.createGain();
-      muteGain.gain.value = 0;
-      processor.onaudioprocess = (event) => {
+      const source = audioContext.createMediaStreamSource(audioStream);
+      const audioProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+      const audioMuteGain = audioContext.createGain();
+      processor = audioProcessor;
+      muteGain = audioMuteGain;
+      audioMuteGain.gain.value = 0;
+      audioProcessor.onaudioprocess = (event) => {
         if (attempt !== startAttemptRef.current || audioSocket.readyState !== WebSocket.OPEN) return;
         const pcm = encodePcm16(event.inputBuffer.getChannelData(0), audioContext.sampleRate);
-        if (pcm.byteLength > 0) audioSocket.send(pcm);
+        if (pcm.byteLength > 0) {
+          try {
+            audioSocket.send(pcm);
+          } catch {
+            setError("Could not send microphone audio to FRIDAY.");
+            stopLiveAudio();
+            setVoiceStatus("error");
+          }
+        }
       };
-      source.connect(processor);
-      processor.connect(muteGain);
-      muteGain.connect(audioContext.destination);
+      source.connect(audioProcessor);
+      audioProcessor.connect(audioMuteGain);
+      audioMuteGain.connect(audioContext.destination);
 
-      microphoneStreamRef.current = stream;
+      microphoneStreamRef.current = audioStream;
       audioContextRef.current = audioContext;
-      processorRef.current = processor;
-      muteGainRef.current = muteGain;
+      processorRef.current = audioProcessor;
+      muteGainRef.current = audioMuteGain;
       setVoiceStatus("listening");
     } catch (startError) {
       if (attempt !== startAttemptRef.current) {
