@@ -48,6 +48,7 @@ function validateBackendUrl(value: string): string {
 }
 
 export const API_BASE = "/_friday-api";
+const LOCAL_AGENT_URL = "http://127.0.0.1:8000";
 
 // ==========================================
 // WEBSOCKET CONFIGURATION
@@ -708,12 +709,12 @@ export async function openProject(
 export async function getDesktopApplications(): Promise<
   DesktopApplication[]
 > {
-  const result = await apiRequest<{
+  const result = await localAgentRequest<{
     platform: string;
     applications: DesktopApplication[];
   }>(
-    "/api/automation/applications",
-    {},
+    "/api/automation/local/applications",
+    { method: "GET" },
     15_000
   );
 
@@ -730,10 +731,18 @@ export async function openDesktopApplication(
   status: string;
   application: string;
 }> {
-  return apiRequest(
-    "/api/automation/open",
+  const { ticket } = await apiRequest<{ ticket: string }>(
+    "/api/auth/desktop-ticket",
+    { method: "POST" }
+  );
+  return localAgentRequest<{
+    status: string;
+    application: string;
+  }>(
+    "/api/automation/local/open",
     {
       method: "POST",
+      headers: { Authorization: `Bearer ${ticket}` },
       body: JSON.stringify({
         application_id: applicationId,
         ...(workingDirectory
@@ -743,6 +752,48 @@ export async function openDesktopApplication(
     },
     20_000
   );
+}
+
+async function localAgentRequest<T>(
+  endpoint: string,
+  options: RequestInit,
+  timeoutMs: number
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const headers = new Headers(options.headers);
+  headers.set("Accept", headers.get("Accept") || "application/json");
+  if (typeof options.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  try {
+    const response = await fetch(`${LOCAL_AGENT_URL}${endpoint}`, {
+      ...options,
+      signal: controller.signal,
+      cache: "no-store",
+      credentials: "omit",
+      headers,
+    });
+    if (!response.ok) {
+      throw new ApiRequestError(await getErrorMessage(response), response.status);
+    }
+
+    return await response.json() as T;
+  } catch (error) {
+    if (error instanceof ApiRequestError) throw error;
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("The local FRIDAY desktop agent did not respond in time.");
+    }
+    if (error instanceof TypeError) {
+      throw new Error(
+        "Cannot connect to the local FRIDAY desktop agent. Start it on this device and allow this site to access the local network."
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ==========================================

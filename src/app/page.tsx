@@ -52,6 +52,7 @@ export default function Home() {
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [applications, setApplications] = useState<DesktopApplication[]>([]);
+  const [localAgentConnected, setLocalAgentConnected] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
@@ -188,18 +189,31 @@ export default function Home() {
   useEffect(() => {
     if (!currentUser) {
       setApplications([]);
+      setLocalAgentConnected(false);
       return;
     }
 
     let active = true;
-    void getDesktopApplications()
-      .then((apps) => {
-        if (active) setApplications(apps);
-      })
-      .catch(() => {
-        if (active) setApplications([]);
-      });
-    return () => { active = false; };
+    const discoverApplications = async () => {
+      try {
+        const apps = await getDesktopApplications();
+        if (active) {
+          setApplications(apps);
+          setLocalAgentConnected(true);
+        }
+      } catch {
+        if (active) {
+          setApplications([]);
+          setLocalAgentConnected(false);
+        }
+      }
+    };
+    void discoverApplications();
+    const timer = window.setInterval(() => void discoverApplications(), 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [currentUser]);
 
   useEffect(() => {
@@ -304,7 +318,7 @@ export default function Home() {
       case "image":
         return <ImageGenerationPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} />;
       case "applications":
-        return <ApplicationsPanel connected={backendStatus === "online"} applications={applications} onOpen={handleOpenApplication} />;
+        return <ApplicationsPanel connected={backendStatus === "online"} localAgentConnected={localAgentConnected} applications={applications} onOpen={handleOpenApplication} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":

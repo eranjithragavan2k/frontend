@@ -77,6 +77,7 @@ function getApplicationActionLabel(application: DesktopApplication): string {
 
 interface Props {
   connected: boolean;
+  localAgentConnected: boolean;
   applications: DesktopApplication[];
   onOpen: (
     applicationId: string,
@@ -86,6 +87,7 @@ interface Props {
 
 export default function ApplicationsPanel({
   connected,
+  localAgentConnected,
   applications,
   onOpen,
 }: Props) {
@@ -273,7 +275,12 @@ export default function ApplicationsPanel({
       {!connected ? (
         <div className="feature-notice">
           <Icon name="wifiOff" size={18} />
-          Start the backend to discover applications on this computer.
+          Connect to the FRIDAY backend to discover applications.
+        </div>
+      ) : !localAgentConnected ? (
+        <div className="feature-notice">
+          <Icon name="wifiOff" size={18} />
+          Start the local FRIDAY agent on this device to discover and open its installed applications.
         </div>
       ) : (
         <div className="application-grid">
@@ -298,14 +305,14 @@ export default function ApplicationsPanel({
                   <button
                     className="feature-action"
                     onClick={() => void runOfficeAction(office.id, "open")}
-                    disabled={!connected || !installed || opening !== null}
+                    disabled={!connected || !localAgentConnected || !installed || opening !== null}
                   >
                     {busy ? "Opening…" : "Open"}
                   </button>
                   <button
                     className="feature-action"
                     onClick={() => void runOfficeAction(office.id, "new")}
-                    disabled={!connected || !installed || opening !== null}
+                    disabled={!connected || !localAgentConnected || !installed || opening !== null}
                   >
                     New
                   </button>
@@ -445,6 +452,7 @@ export default function ApplicationsPanel({
                   )}
                   disabled={
                     !connected ||
+                    !localAgentConnected ||
                     !application.available ||
                     opening !== null ||
                     (application.id === "file-explorer" && !fileExplorerFolder.trim())
