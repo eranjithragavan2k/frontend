@@ -5,7 +5,6 @@ export const features = [
   { id: "chat", label: "AI Chat", icon: "message", section: "ASSISTANT" },
   { id: "history", label: "History", icon: "history", section: "ASSISTANT" },
   { id: "image", label: "Image Studio", icon: "image", section: "TOOLS" },
-  { id: "applications", label: "Applications", icon: "appWindow", section: "AUTOMATION" },
   { id: "website", label: "Website Analyzer", icon: "globe", section: "TOOLS" },
   { id: "files", label: "File Upload", icon: "upload", section: "TOOLS" },
   { id: "reminders", label: "Reminders", icon: "clock", section: "TOOLS" },

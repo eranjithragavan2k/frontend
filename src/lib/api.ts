@@ -48,7 +48,6 @@ function validateBackendUrl(value: string): string {
 }
 
 export const API_BASE = "/_friday-api";
-const LOCAL_AGENT_URL = "http://127.0.0.1:8000";
 
 // ==========================================
 // WEBSOCKET CONFIGURATION
@@ -121,13 +120,10 @@ export interface ChatResponse {
   model: string;
   interaction_id: string;
   history_saved?: boolean;
-}
-
-export interface DesktopApplication {
-  id: string;
-  name: string;
-  available: boolean;
-  platform?: string;
+  image?: string;
+  image_prompt?: string;
+  filename?: string;
+  storage_path?: string;
 }
 
 export interface RadioStatus {
@@ -196,21 +192,12 @@ export interface GeneratedImageResponse {
   created_at: string;
   filename?: string;
   storage_path?: string;
+  history_saved?: boolean;
 }
 
 export interface ProjectEntry {
   name: string;
   path: string;
-}
-
-export interface ChatGPTImageAutomationResponse {
-  status:
-    | "submitted"
-    | "login_required"
-    | "not_ready"
-    | "manual_fallback";
-  message: string;
-  url: string;
 }
 
 export interface OptimizeSystemPromptResponse {
@@ -593,67 +580,44 @@ export async function importChatHistory(
 // ==========================================
 
 export async function generateImage(
-  prompt: string
+  prompt: string,
+  signal?: AbortSignal,
 ): Promise<GeneratedImageResponse> {
   return apiRequest<GeneratedImageResponse>(
     "/api/images/generate",
     {
       method: "POST",
       body: JSON.stringify({ prompt }),
+      signal,
     },
     180_000
   );
 }
 
-// ==========================================
-// CHATGPT IMAGE AUTOMATION
-// ==========================================
-
-export async function submitChatGPTImagePrompt(
-  prompt: string
-): Promise<ChatGPTImageAutomationResponse> {
-  try {
-    return await apiRequest<ChatGPTImageAutomationResponse>(
-      "/api/automation/chatgpt-image",
-      {
-        method: "POST",
-        body: JSON.stringify({ prompt }),
-      },
-      60_000
-    );
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      /^(?:Not Found|API request failed: 404)$/i.test(
-        error.message.trim()
-      )
-    ) {
-      if (typeof navigator !== "undefined") {
-        await navigator.clipboard
-          ?.writeText(prompt)
-          .catch(() => undefined);
-      }
-
-      if (typeof window !== "undefined") {
-        window.open(
-          "https://chatgpt.com/",
-          "_blank",
-          "noopener,noreferrer"
-        );
-      }
-
-      return {
-        status: "manual_fallback",
-        message:
-          "Automatic ChatGPT image submission is unavailable. " +
-          "The prompt was copied if clipboard permission is available. " +
-          "Paste it into ChatGPT manually.",
-        url: "https://chatgpt.com/",
-      };
-    }
-
-    throw error;
+export async function analyzeFile(
+  file: File,
+  message: string,
+  previousInteractionId: string | null,
+  systemPrompt?: string,
+  signal?: AbortSignal,
+): Promise<ChatResponse & { filename: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("message", message);
+  if (previousInteractionId) {
+    form.append("previous_interaction_id", previousInteractionId);
   }
+  if (systemPrompt) form.append("system_prompt", systemPrompt);
+
+  return apiRequest<ChatResponse & { filename: string }>(
+    "/api/files/analyze",
+    {
+      method: "POST",
+      body: form,
+      signal,
+    },
+    180_000,
+  );
 }
 
 // ==========================================
@@ -707,100 +671,6 @@ export async function openProject(
     },
     20_000
   );
-}
-
-// ==========================================
-// DESKTOP APPLICATIONS
-// ==========================================
-
-export async function getDesktopApplications(): Promise<
-  DesktopApplication[]
-> {
-  const result = await localAgentRequest<{
-    platform: string;
-    applications: DesktopApplication[];
-  }>(
-    "/api/automation/local/applications",
-    { method: "GET" },
-    15_000
-  );
-
-  return result.applications.map((application) => ({
-    ...application,
-    platform: result.platform,
-  }));
-}
-
-export async function openDesktopApplication(
-  applicationId: string,
-  workingDirectory?: string
-): Promise<{
-  status: string;
-  application: string;
-}> {
-  const { ticket } = await apiRequest<{ ticket: string }>(
-    "/api/auth/desktop-ticket",
-    { method: "POST" }
-  );
-  return localAgentRequest<{
-    status: string;
-    application: string;
-  }>(
-    "/api/automation/local/open",
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${ticket}` },
-      body: JSON.stringify({
-        application_id: applicationId,
-        ...(workingDirectory
-          ? { working_directory: workingDirectory }
-          : {}),
-      }),
-    },
-    20_000
-  );
-}
-
-async function localAgentRequest<T>(
-  endpoint: string,
-  options: RequestInit,
-  timeoutMs: number
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const headers = new Headers(options.headers);
-  headers.set("Accept", headers.get("Accept") || "application/json");
-  if (typeof options.body === "string" && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-
-  try {
-    const response = await fetch(`${LOCAL_AGENT_URL}${endpoint}`, {
-      ...options,
-      signal: controller.signal,
-      cache: "no-store",
-      credentials: "omit",
-      headers,
-    });
-    if (!response.ok) {
-      throw new ApiRequestError(await getErrorMessage(response), response.status);
-    }
-
-    return await response.json() as T;
-  } catch (error) {
-    if (error instanceof ApiRequestError) throw error;
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new Error("The local FRIDAY desktop agent did not respond in time.");
-    }
-    if (error instanceof TypeError) {
-      throw new Error(
-        "Cannot connect to the local FRIDAY desktop agent. Start it on this device and allow this site to access the local network."
-      );
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 // ==========================================

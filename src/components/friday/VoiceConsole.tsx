@@ -9,13 +9,13 @@ import FormattedResponse from "@/components/ui/FormattedResponse";
 import GeneratedImageOutput from "@/components/ui/GeneratedImageOutput";
 import {
   AUDIO_WS_URL,
+  analyzeFile,
   createWebSocketTicket,
-  submitChatGPTImagePrompt,
+  generateImage,
   type ChatResponse,
-  type DesktopApplication,
 } from "@/lib/api";
 import { getImageGenerationPrompt } from "@/lib/imageGeneration";
-import usePersistentDraft from "@/hooks/usePersistentDraft";
+import { resolveWebsiteUrl } from "@/lib/websiteNavigation";
 
 type VoiceStatus = "ready" | "connecting" | "listening" | "processing" | "error";
 
@@ -23,21 +23,23 @@ interface Props {
   visible: boolean;
   connected: boolean;
   geminiConfigured: boolean;
-  applications: DesktopApplication[];
   speechLanguage: string;
   speakReplies: boolean;
   systemPrompt: string;
-  draftStorageKey: string;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  selectedFile: File | null;
+  onFileChange: (file: File | null) => void;
   registerGenerationAbort: (abort: () => void) => () => void;
   onBargeIn: () => void;
+  onNewThread: () => void;
+  onUserInput: () => void;
   onSend: (
     message: string,
     previousInteractionId: string | null,
     signal?: AbortSignal,
+    file?: File | null,
   ) => Promise<ChatResponse>;
-  onOpenApplication: (
-    applicationId: string
-  ) => Promise<{ application: string }>;
   onRadioChange: (
     radio: "wifi" | "bluetooth",
     enabled: boolean,
@@ -55,6 +57,10 @@ interface ConsoleMessage {
   editable?: boolean;
   previousInteractionId?: string | null;
   image?: string;
+  imagePrompt?: string;
+  filename?: string;
+  storagePath?: string;
+  link?: { href: string; label: string };
 }
 
 function removeWakeWord(value: string): string {
@@ -113,19 +119,21 @@ export default function VoiceConsole({
   visible,
   connected,
   geminiConfigured,
-  applications,
   speechLanguage,
   speakReplies,
   systemPrompt,
-  draftStorageKey,
+  draft: command,
+  onDraftChange: setCommand,
+  selectedFile,
+  onFileChange,
   registerGenerationAbort,
   onBargeIn,
+  onNewThread,
+  onUserInput,
   onSend,
-  onOpenApplication,
   onRadioChange,
   onConnectDevice,
 }: Props) {
-  const [command, setCommand] = usePersistentDraft(draftStorageKey);
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("ready");
   const [error, setError] = useState("");
@@ -156,7 +164,8 @@ export default function VoiceConsole({
   const requestSequenceRef = useRef(0);
   const suppressAssistantOutputRef = useRef(false);
   const conversationRef = useRef<HTMLDivElement | null>(null);
-  const commandInputRef = useRef<HTMLInputElement | null>(null);
+  const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageSequenceRef = useRef(0);
   const hasConversation = messages.length > 0 || voiceStatus === "processing";
 
@@ -314,6 +323,7 @@ export default function VoiceConsole({
         transcriptMessageIdsRef.current = { user: null, assistant: null };
         awaitingNewLiveThreadRef.current = false;
       }
+      if (message.finished) onUserInput();
     }
     const id = transcriptMessageIdsRef.current[role] ?? `live-${++messageSequenceRef.current}`;
     if (!transcriptMessageIdsRef.current[role]) {
@@ -339,7 +349,7 @@ export default function VoiceConsole({
         }, 45_000);
       }
     }
-  }, [stopAssistantPlayback, stopLiveAudio]);
+  }, [onUserInput, stopAssistantPlayback, stopLiveAudio]);
 
   const connectLiveAudioSocket = useCallback(async (attempt: number) => {
     const ticket = await createWebSocketTicket();
@@ -480,6 +490,7 @@ export default function VoiceConsole({
       awaitingNewLiveThreadRef.current = true;
       transcriptMessageIdsRef.current = { user: null, assistant: null };
       setInteractionId(null);
+      onNewThread();
     } catch (rotationError) {
       if (attempt !== startAttemptRef.current) return;
       stopLiveAudio();
@@ -490,7 +501,7 @@ export default function VoiceConsole({
       );
       setVoiceStatus("error");
     }
-  }, [connectLiveAudioSocket, stopLiveAudio]);
+  }, [connectLiveAudioSocket, onNewThread, stopLiveAudio]);
   rotateLiveSessionRef.current = () => {
     void rotateLiveAudioSession();
   };
@@ -631,9 +642,16 @@ export default function VoiceConsole({
     void startLiveAudio();
   };
 
-  const runCommand = useCallback(async (rawCommand: string) => {
-    const message = removeWakeWord(rawCommand);
-    if (!message) {
+  const runCommand = useCallback(async (
+    rawCommand: string,
+    attachment: File | null = null,
+    clearDraftOnSuccess = false,
+  ) => {
+    let message = removeWakeWord(rawCommand);
+    if (attachment && !message) {
+      message = "Summarize this document and list its key points.";
+    }
+    if (!message && !attachment) {
       setVoiceStatus("ready");
       return;
     }
@@ -647,13 +665,18 @@ export default function VoiceConsole({
       return;
     }
 
-    if (editedMessage && !connected) {
+    if ((editedMessage || attachment) && !connected) {
       setError("The FRIDAY backend is offline. Start the backend and try again.");
       setVoiceStatus("error");
       return;
     }
-    if (editedMessage && !geminiConfigured) {
+    if ((editedMessage || attachment) && !geminiConfigured) {
       setError("Add GEMINI_API_KEY to backend/.env before editing this message.");
+      setVoiceStatus("error");
+      return;
+    }
+    if (attachment && attachment.size > 10 * 1024 * 1024) {
+      setError("Files must be 10 MB or smaller.");
       setVoiceStatus("error");
       return;
     }
@@ -674,7 +697,6 @@ export default function VoiceConsole({
       ? editedMessage.previousInteractionId ?? null
       : startsNewThread ? null : interactionId;
 
-    setCommand("");
     setError("");
     if (editedMessage) {
       setMessages((previous) => {
@@ -689,7 +711,11 @@ export default function VoiceConsole({
     } else {
       setMessages((previous) => [
         ...previous,
-        { id: userMessageId, role: "user" as const, content: message },
+        {
+          id: userMessageId,
+          role: "user" as const,
+          content: attachment ? `${message}\n\n[Attached: ${attachment.name}]` : message,
+        },
       ].slice(-40));
     }
     setEditingMessageId(null);
@@ -703,7 +729,7 @@ export default function VoiceConsole({
     const radioMatch = message.match(
       /^(?:(?:turn|switch)\s+(?:the\s+)?)?(wifi|wi-fi|wireless|bluetooth)\s+(on|off)$/i,
     );
-    if (!editedMessage && radioMatch) {
+    if (!editedMessage && !attachment && radioMatch) {
       const radio = radioMatch[1].toLowerCase() === "bluetooth" ? "bluetooth" : "wifi";
       const enabled = radioMatch[2].toLowerCase() === "on";
       setVoiceStatus("processing");
@@ -727,7 +753,7 @@ export default function VoiceConsole({
     const connectMatch = message.match(
       /^connect\s+(?:to\s+)?(wifi|wi-fi|wireless|bluetooth)\s+(.+)$/i,
     );
-    if (!editedMessage && connectMatch) {
+    if (!editedMessage && !attachment && connectMatch) {
       const kind = connectMatch[1].toLowerCase() === "bluetooth" ? "bluetooth" : "wifi";
       const deviceName = connectMatch[2].trim().replace(/^["']|["']$/g, "");
       setVoiceStatus("processing");
@@ -749,84 +775,25 @@ export default function VoiceConsole({
       return;
     }
 
-    const openMatch = message.match(/^(?:open|launch|start)\s+(.+)$/i);
-    if (!editedMessage && openMatch) {
-      const requested = openMatch[1].trim().toLowerCase();
-      const application = applications.find((item) =>
-        item.available && (
-          item.id.toLowerCase() === requested ||
-          item.name.toLowerCase() === requested ||
-          item.name.toLowerCase().includes(requested) ||
-          requested.includes(item.id.toLowerCase())
-        )
-      );
-
-      if (!application) {
-        const names = applications.filter((item) => item.available).map((item) => item.name).join(", ");
-        setError(
-          names
-            ? `That app is unavailable. Installed options: ${names}.`
-            : "No approved desktop applications are available from the backend."
-        );
-        setVoiceStatus("error");
-        return;
-      }
-
+    const websiteUrl = !editedMessage && !attachment ? resolveWebsiteUrl(message) : null;
+    if (websiteUrl) {
       setVoiceStatus("processing");
-      try {
-        const result = await onOpenApplication(application.id);
-        const reply = `Opening ${result.application}.`;
-        const assistantMessage: ConsoleMessage = {
-          id: String(++messageSequenceRef.current),
-          role: "assistant",
-          content: reply,
-        };
-        setMessages((previous) => [
-          ...previous,
-          assistantMessage,
-        ].slice(-40));
-        if (speakReplies) speak(reply, speechLanguage);
-        setVoiceStatus("ready");
-      } catch (launchError) {
-        const detail =
-          launchError instanceof Error
-            ? launchError.message
-            : "Could not open that application.";
-        setError(detail);
-        setVoiceStatus("error");
-      }
-      return;
-    }
-
-    const imagePrompt = getImageGenerationPrompt(message);
-    if (imagePrompt !== null) {
-      if (!imagePrompt) {
-        setError("Add a description of the image you want FRIDAY to generate.");
-        setVoiceStatus("error");
-        return;
-      }
-      setVoiceStatus("processing");
-      setGeneratingImage(true);
-      try {
-        const result = await submitChatGPTImagePrompt(imagePrompt);
-        const assistantMessage: ConsoleMessage = {
-          id: String(++messageSequenceRef.current),
-          role: "assistant",
-          content: `${result.message}\n\nPrompt: ${imagePrompt}`,
-        };
-        setMessages((previous) => [...previous, assistantMessage].slice(-40));
-        setVoiceStatus("ready");
-        if (speakReplies) speak(result.message, speechLanguage);
-      } catch (generationError) {
-        setError(
-          generationError instanceof Error
-            ? generationError.message
-            : "FRIDAY could not generate that image.",
-        );
-        setVoiceStatus("error");
-      } finally {
-        setGeneratingImage(false);
-      }
+      const tab = window.open(websiteUrl, "_blank");
+      const blocked = tab === null;
+      if (tab) tab.opener = null;
+      const siteName = new URL(websiteUrl).hostname.replace(/^www\./, "");
+      const reply = blocked
+        ? `Your browser blocked a new tab for ${siteName}. Use the link below.`
+        : `Opening ${siteName}.`;
+      const assistantMessage: ConsoleMessage = {
+        id: String(++messageSequenceRef.current),
+        role: "assistant",
+        content: reply,
+        ...(blocked ? { link: { href: websiteUrl, label: `Open ${siteName}` } } : {}),
+      };
+      setMessages((previous) => [...previous, assistantMessage].slice(-40));
+      if (speakReplies) speak(reply, speechLanguage);
+      setVoiceStatus("ready");
       return;
     }
 
@@ -836,11 +803,18 @@ export default function VoiceConsole({
       return;
     }
 
+    const imagePrompt = attachment ? null : getImageGenerationPrompt(message);
+    if (imagePrompt !== null && !imagePrompt) {
+      setError("Add a description of the image you want FRIDAY to generate.");
+      setVoiceStatus("error");
+      return;
+    }
     setVoiceStatus("processing");
+    setGeneratingImage(imagePrompt !== null);
     if (!editedMessage) {
       setMessages((previous) => previous.map((item) =>
         item.id === userMessageId
-          ? { ...item, editable: true, previousInteractionId }
+          ? { ...item, editable: !attachment, previousInteractionId }
           : item
       ));
     }
@@ -849,22 +823,27 @@ export default function VoiceConsole({
     activeRequestRef.current = request;
     const unregisterGenerationAbort = registerGenerationAbort(() => request.abort());
     try {
-      const result = await onSend(message, previousInteractionId, request.signal);
+      const result = await onSend(
+        message,
+        previousInteractionId,
+        request.signal,
+        attachment,
+      );
       if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (activeRequestRef.current === request) activeRequestRef.current = null;
       setInteractionId(result.interaction_id);
-      if (result.history_saved === false) {
-        setError("Reply delivered, but chat history could not be saved. Check the backend database connection.");
-      }
+      if (clearDraftOnSuccess) setCommand("");
+      if (attachment) onFileChange(null);
       const assistantMessage: ConsoleMessage = {
         id: String(++messageSequenceRef.current),
         role: "assistant",
         content: result.reply,
+        ...(result.image ? { image: result.image } : {}),
+        ...(result.image_prompt ? { imagePrompt: result.image_prompt } : {}),
+        ...(result.filename ? { filename: result.filename } : {}),
+        ...(result.storage_path ? { storagePath: result.storage_path } : {}),
       };
-      setMessages((previous) => [
-        ...previous,
-        assistantMessage,
-      ].slice(-40));
+      setMessages((previous) => [...previous, assistantMessage].slice(-40));
       setVoiceStatus("ready");
       if (speakReplies) speak(result.reply, speechLanguage);
     } catch (sendError) {
@@ -879,28 +858,35 @@ export default function VoiceConsole({
     } finally {
       unregisterGenerationAbort();
       if (activeRequestRef.current === request) activeRequestRef.current = null;
+      setGeneratingImage(false);
     }
   }, [
-    applications,
     connected,
     geminiConfigured,
     editingMessageId,
     interactionId,
     messages,
-    onOpenApplication,
+    onFileChange,
     onRadioChange,
     onConnectDevice,
     onSend,
     registerGenerationAbort,
+    setCommand,
     speakReplies,
     speechLanguage,
-    stopLiveAudio,
   ]);
 
   useEffect(() => {
     const conversation = conversationRef.current;
     if (conversation) conversation.scrollTop = conversation.scrollHeight;
   }, [messages, voiceStatus]);
+
+  useEffect(() => {
+    const input = commandInputRef.current;
+    if (!input) return;
+    input.style.height = "42px";
+    input.style.height = `${Math.min(input.scrollHeight, 84)}px`;
+  }, [command]);
 
   useEffect(() => () => {
     stopLiveAudio();
@@ -910,24 +896,24 @@ export default function VoiceConsole({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
-      !command.trim() ||
+      (!command.trim() && !selectedFile) ||
       voiceStatus === "processing" ||
       voiceStatus === "connecting" ||
       voiceStatus === "listening"
     ) return;
-    void runCommand(command);
+    void runCommand(command, selectedFile, true);
   };
 
   const startNewChat = () => {
     stopLiveAudio();
     window.speechSynthesis?.cancel();
     lastCommandInputAtRef.current = null;
-    setCommand("");
     setMessages([]);
     setInteractionId(null);
     setEditingMessageId(null);
     setError("");
     setVoiceStatus("ready");
+    onNewThread();
   };
 
   return (
@@ -1032,8 +1018,25 @@ export default function VoiceConsole({
                       {message.image && (
                         <GeneratedImageOutput
                           src={message.image}
-                          alt="Image generated from your prompt"
+                          alt={message.imagePrompt || "Image generated from your prompt"}
+                          filename={message.filename}
                         />
+                      )}
+                      {message.link && (
+                        <a
+                          className="console-navigation-link"
+                          href={message.link.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {message.link.label}
+                        </a>
+                      )}
+                      {message.filename && (
+                        <p className="generated-image-location">
+                          Saved as {message.filename}
+                          {message.storagePath && ` — ${message.storagePath}`}
+                        </p>
                       )}
                     </>
                   ) : <p>{message.content}</p>}
@@ -1042,7 +1045,7 @@ export default function VoiceConsole({
               {voiceStatus === "processing" && (
                 <div className="console-message assistant console-thinking">
                   <div className="console-message-header"><span>FRIDAY</span></div>
-                  <p>{generatingImage ? "Opening ChatGPT and submitting your prompt…" : "Thinking…"}</p>
+                  <p>                  {generatingImage ? "Generating image…" : selectedFile ? `Analyzing ${selectedFile.name}…` : "Thinking…"}</p>
                 </div>
               )}
             </div>
@@ -1057,15 +1060,52 @@ export default function VoiceConsole({
       )}
 
       <form className="command-form" onSubmit={submit}>
-        <Icon name="message" size={18} className="command-form-icon" />
         <input
+          ref={fileInputRef}
+          type="file"
+          className="sr-only"
+          accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.yaml,.yml,.log,.png,.jpg,.jpeg,.gif,.webp"
+          onChange={(event) => {
+            onFileChange(event.currentTarget.files?.[0] ?? null);
+            event.currentTarget.value = "";
+            setError("");
+          }}
+        />
+        <button
+          type="button"
+          className="command-attach"
+          aria-label="Attach a file"
+          title={selectedFile?.name ?? "Attach a file"}
+          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening"}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Icon name="upload" size={17} />
+        </button>
+        <Icon name="message" size={18} className="command-form-icon" />
+        <textarea
           ref={commandInputRef}
+          rows={1}
           value={command}
           onChange={(event) => setCommand(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
           placeholder={editingMessageId ? "Edit your message, then regenerate..." : "Message FRIDAY..."}
           aria-label="Message FRIDAY"
+          className="command-textarea"
           disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening"}
         />
+        {selectedFile && (
+          <span className="command-file-name" title={selectedFile.name}>
+            {selectedFile.name}
+            <button type="button" aria-label="Remove attached file" onClick={() => onFileChange(null)}>
+              <Icon name="close" size={12} />
+            </button>
+          </span>
+        )}
         {editingMessageId && (
           <button
             type="button"
@@ -1107,11 +1147,11 @@ export default function VoiceConsole({
         <button
           type="submit"
           className="command-send"
-          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening" || !command.trim()}
+          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening" || (!command.trim() && !selectedFile)}
           aria-label={editingMessageId ? "Regenerate edited message" : "Send message"}
           title={editingMessageId ? "Regenerate edited message" : "Send message"}
         >
-          <Icon name="send" size={17} />
+          {selectedFile ? "Send" : <Icon name="send" size={17} />}
         </button>
         {hasConversation && (
           <button
@@ -1128,7 +1168,7 @@ export default function VoiceConsole({
       </form>
       {!geminiConfigured && connected && (
         <p className="voice-setup-note">
-          App launch works now. Add a Gemini API key to enable AI answers.
+          Add a Gemini API key to enable chat, file analysis, and Image Studio.
         </p>
       )}
     </section>

@@ -5,7 +5,6 @@ import Image from "next/image";
 
 import AuthPanel from "@/components/auth/AuthPanel";
 import ChatPanel from "@/components/chat/ChatPanel";
-import ApplicationsPanel from "@/components/features/ApplicationsPanel";
 import FileUploadPanel from "@/components/features/FileUploadPanel";
 import HistoryPanel from "@/components/features/HistoryPanel";
 import ImageGenerationPanel from "@/components/features/ImageGenerationPanel";
@@ -16,10 +15,12 @@ import WebsiteAnalyzerPanel from "@/components/features/WebsiteAnalyzerPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { ApiRequestError, checkBackend, getCurrentAccount, getDesktopApplications, logoutAccount, openDesktopApplication, sendChatMessage, setRadio, connectSavedDevice } from "@/lib/api";
+import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, generateImage, getCurrentAccount, logoutAccount, sendChatMessage, setRadio } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
-import type { AuthUser, DesktopApplication } from "@/lib/api";
+import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
+import { getImageGenerationPrompt } from "@/lib/imageGeneration";
+import usePersistentDraft from "@/hooks/usePersistentDraft";
 
 const SPEAK_KEY = "friday-speak-replies-v1";
 const LANGUAGE_KEY = "friday-speech-language-v1";
@@ -48,6 +49,11 @@ export default function Home() {
     id: symbol;
     abort: () => void;
   }>());
+  const conversationRef = useRef<{
+    lastInputAt: number | null;
+    interactionId: string | null;
+  }>({ lastInputAt: null, interactionId: null });
+  const [conversationEpoch, setConversationEpoch] = useState(0);
   const [activeFeature, setActiveFeature] = useState<FeatureId>("home");
   const [navigationHistory, setNavigationHistory] = useState<FeatureId[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -55,9 +61,11 @@ export default function Home() {
   const [historyDatabaseConnected, setHistoryDatabaseConnected] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [backendError, setBackendError] = useState("");
-  const [applications, setApplications] = useState<DesktopApplication[]>([]);
-  const [localAgentConnected, setLocalAgentConnected] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [draft, setDraft] = usePersistentDraft(
+    `friday-chat-draft:${currentUser?.id ?? "guest"}`,
+  );
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
   const [speakReplies, setSpeakReplies] = useState(false);
@@ -179,7 +187,6 @@ export default function Home() {
               ? error.message
               : "Could not reach the FRIDAY backend."
           );
-          setApplications([]);
         }
         return;
       }
@@ -189,36 +196,6 @@ export default function Home() {
     const timer = window.setInterval(() => void verify(), 15_000);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
-
-  useEffect(() => {
-    if (!currentUser) {
-      setApplications([]);
-      setLocalAgentConnected(false);
-      return;
-    }
-
-    let active = true;
-    const discoverApplications = async () => {
-      try {
-        const apps = await getDesktopApplications();
-        if (active) {
-          setApplications(apps);
-          setLocalAgentConnected(true);
-        }
-      } catch {
-        if (active) {
-          setApplications([]);
-          setLocalAgentConnected(false);
-        }
-      }
-    };
-    void discoverApplications();
-    const timer = window.setInterval(() => void discoverApplications(), 15_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [currentUser]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -234,11 +211,66 @@ export default function Home() {
       message: string,
       previousInteractionId: string | null,
       signal?: AbortSignal,
-    ) => {
-      return sendChatMessage(message, previousInteractionId, systemPrompt, signal);
+      file?: File | null,
+    ): Promise<ChatResponse> => {
+      const now = Date.now();
+      const session = conversationRef.current;
+      const startsNewThread =
+        session.lastInputAt !== null && now - session.lastInputAt >= 45_000;
+      if (startsNewThread) session.interactionId = null;
+      session.lastInputAt = now;
+      const interactionId = startsNewThread
+        ? null
+        : session.interactionId ?? previousInteractionId;
+
+      let result: ChatResponse;
+      if (file) {
+        result = await analyzeFile(
+          file,
+          message,
+          interactionId,
+          systemPrompt,
+          signal,
+        );
+      } else {
+        const imagePrompt = getImageGenerationPrompt(message);
+        if (imagePrompt !== null) {
+          if (!imagePrompt) {
+            throw new Error("Add a description of the image you want FRIDAY to generate.");
+          }
+          const image = await generateImage(imagePrompt, signal);
+          result = {
+            reply: `Image generated from: ${image.prompt}`,
+            model: "Gemini Image Generation",
+            interaction_id: interactionId ?? "",
+            history_saved: image.history_saved,
+            image: image.image,
+            image_prompt: image.prompt,
+            filename: image.filename,
+            storage_path: image.storage_path,
+          };
+        } else {
+          result = await sendChatMessage(
+            message,
+            interactionId,
+            systemPrompt,
+            signal,
+          );
+        }
+      }
+
+      session.interactionId = result.interaction_id || interactionId;
+      return result;
     },
     [systemPrompt],
   );
+  const startNewThread = useCallback(() => {
+    conversationRef.current = { lastInputAt: null, interactionId: null };
+    setConversationEpoch((current) => current + 1);
+  }, []);
+  const markVoiceInput = useCallback(() => {
+    conversationRef.current.lastInputAt = Date.now();
+  }, []);
   const registerGenerationAbort = useCallback((abort: () => void) => {
     const registration = { id: Symbol("generation"), abort };
     activeGenerationAbortRef.current.add(registration);
@@ -249,11 +281,6 @@ export default function Home() {
   const interruptGeneration = useCallback(() => {
     for (const request of activeGenerationAbortRef.current) request.abort();
   }, []);
-  const handleOpenApplication = useCallback(
-    (applicationId: string, workingDirectory?: string) =>
-      openDesktopApplication(applicationId, workingDirectory),
-    [],
-  );
   const handleRadioChange = useCallback(
     async (radio: "wifi" | "bluetooth", enabled: boolean) => {
       const result = await setRadio(radio, enabled);
@@ -304,17 +331,15 @@ export default function Home() {
         return null;
       case "chat":
         if (!currentUser) return null;
-        return <div className="content-narrow"><ChatPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draftStorageKey={`friday-chat-draft:${currentUser.id}`} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
+        return <div className="content-narrow"><ChatPanel key={conversationEpoch} connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} selectedFile={selectedFile} onFileChange={setSelectedFile} onNewThread={startNewThread} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
       case "history":
         return <HistoryPanel />;
       case "image":
         return <ImageGenerationPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} />;
-      case "applications":
-        return <ApplicationsPanel connected={backendStatus === "online"} localAgentConnected={localAgentConnected} applications={applications} onOpen={handleOpenApplication} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":
-        return <FileUploadPanel connected={backendStatus === "online"} />;
+        return <FileUploadPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} selectedFile={selectedFile} onFileChange={setSelectedFile} onSend={handleSend} />;
       case "reminders":
         return <RemindersPanel />;
       case "system":
@@ -401,15 +426,18 @@ export default function Home() {
             visible={activeFeature === "home"}
             connected={backendStatus === "online"}
             geminiConfigured={geminiConfigured}
-            applications={applications}
             speechLanguage={speechLanguage}
             speakReplies={speakReplies}
             systemPrompt={systemPrompt}
-            draftStorageKey={`friday-console-draft:${currentUser.id}`}
+            draft={draft}
+            onDraftChange={setDraft}
+            selectedFile={selectedFile}
+            onFileChange={setSelectedFile}
             registerGenerationAbort={registerGenerationAbort}
             onBargeIn={interruptGeneration}
             onSend={handleSend}
-            onOpenApplication={handleOpenApplication}
+            onNewThread={startNewThread}
+            onUserInput={markVoiceInput}
             onRadioChange={handleRadioChange}
             onConnectDevice={handleConnectDevice}
           />
@@ -418,7 +446,6 @@ export default function Home() {
               {([
                 ["website", "globe", "Website Analyzer"],
                 ["files", "upload", "File Upload"],
-                ["applications", "appWindow", "Applications"],
               ] as const).map(([id, icon, label]) => (
                 <button key={id} type="button" className="quick-action" onClick={() => navigateToFeature(id)}>
                   <Icon name={icon} size={22} />

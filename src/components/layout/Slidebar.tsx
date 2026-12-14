@@ -23,7 +23,6 @@ const navigation = [
     title: "AUTOMATION",
     items: [
       { name: "System Monitor", icon: "monitor" },
-      { name: "Applications", icon: "appWindow" },
       { name: "Browser Automation", icon: "globe" },
     ],
   },

@@ -5,9 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/ui/Icon";
 import FormattedResponse from "@/components/ui/FormattedResponse";
 import GeneratedImageOutput from "@/components/ui/GeneratedImageOutput";
-import { submitChatGPTImagePrompt, type ChatResponse } from "@/lib/api";
+import type { ChatResponse } from "@/lib/api";
 import { getImageGenerationPrompt } from "@/lib/imageGeneration";
-import usePersistentDraft from "@/hooks/usePersistentDraft";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -22,23 +21,31 @@ interface ChatMessage {
 interface Props {
   connected: boolean;
   geminiConfigured: boolean;
-  draftStorageKey: string;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  selectedFile: File | null;
+  onFileChange: (file: File | null) => void;
+  onNewThread: () => void;
   registerGenerationAbort: (abort: () => void) => () => void;
   onSend: (
     message: string,
     previousInteractionId: string | null,
     signal?: AbortSignal,
+    file?: File | null,
   ) => Promise<ChatResponse>;
 }
 
 export default function ChatPanel({
   connected,
   geminiConfigured,
-  draftStorageKey,
+  draft,
+  onDraftChange,
+  selectedFile,
+  onFileChange,
+  onNewThread,
   registerGenerationAbort,
   onSend,
 }: Props) {
-  const [message, setMessage] = usePersistentDraft(draftStorageKey);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -46,6 +53,8 @@ export default function ChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
   const lastInputAtRef = useRef<number | null>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
 
@@ -55,6 +64,13 @@ export default function ChatPanel({
     const chatScroll = chatScrollRef.current;
     if (chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
   }, [error, messages, sending]);
+
+  useEffect(() => {
+    const input = messageInputRef.current;
+    if (!input) return;
+    input.style.height = "42px";
+    input.style.height = `${Math.min(input.scrollHeight, 84)}px`;
+  }, [draft]);
 
   const copyMessage = async (content: string, key: string) => {
     try {
@@ -75,9 +91,9 @@ export default function ChatPanel({
   };
 
   const submit = async () => {
-    const value = message.trim();
-    if (!value || sending) return;
-    const imagePrompt = getImageGenerationPrompt(value);
+    const value = draft.trim();
+    if ((!value && !selectedFile) || sending) return;
+    const imagePrompt = selectedFile ? null : getImageGenerationPrompt(value);
     if (imagePrompt !== null && !imagePrompt) {
       setError("Add a description of the image you want FRIDAY to generate.");
       return;
@@ -87,8 +103,12 @@ export default function ChatPanel({
       setError("FRIDAY backend is offline. Start the backend, then try again.");
       return;
     }
-    if (imagePrompt === null && !geminiConfigured) {
+    if (!geminiConfigured) {
       setError("Gemini API key is missing. Set GEMINI_API_KEY in backend/.env.");
+      return;
+    }
+    if (selectedFile && selectedFile.size > 10 * 1024 * 1024) {
+      setError("Files must be 10 MB or smaller.");
       return;
     }
 
@@ -104,74 +124,75 @@ export default function ChatPanel({
 
     setMessages((previous) => [
       ...previous,
-      { role: "user" as const, content: value },
+      {
+        role: "user" as const,
+        content: value || `Analyze ${selectedFile?.name ?? "the attached file"}`,
+        ...(selectedFile ? { filename: selectedFile.name } : {}),
+      },
     ].slice(-40));
-    setMessage("");
     setError(null);
     setSending(true);
-    if (imagePrompt !== null) setGeneratingImage(true);
+    if (imagePrompt !== null || selectedFile) setGeneratingImage(imagePrompt !== null);
     const request = new AbortController();
     activeRequestRef.current = request;
     const unregisterGenerationAbort = registerGenerationAbort(() => request.abort());
 
     try {
-      if (imagePrompt !== null) {
-        const result = await submitChatGPTImagePrompt(imagePrompt);
-        setMessages((previous) => [
-          ...previous,
-          {
-            role: "assistant" as const,
-            content: `${result.message}\n\nPrompt: ${imagePrompt}`,
-          },
-        ].slice(-40));
-      } else {
-        const result = await onSend(
-          value,
-          startsNewThread ? null : interactionId,
-          request.signal,
-        );
-        if (request.signal.aborted) return;
-        setInteractionId(result.interaction_id);
-        if (result.history_saved === false) {
-          setError("Reply delivered, but chat history could not be saved. Check the backend database connection.");
-        }
-        setMessages((previous) => [
-          ...previous,
-          { role: "assistant" as const, content: "", typing: true },
-        ].slice(-40));
-        let cursor = 0;
-        const step = Math.max(2, Math.ceil(result.reply.length / 180));
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finishTyping = (interrupted: boolean) => {
-            if (settled) return;
-            settled = true;
-            window.clearInterval(timer);
-            request.signal.removeEventListener("abort", handleAbort);
-            if (interrupted) {
-              setMessages((previous) => previous.map((item) =>
-                item.typing ? { ...item, typing: false } : item
-              ));
-            }
-            resolve();
-          };
-          const handleAbort = () => finishTyping(true);
-          const timer = window.setInterval(() => {
-            cursor = Math.min(cursor + step, result.reply.length);
-            setMessages((previous) =>
-              previous.map((item) =>
-                item.typing
-                  ? { ...item, content: result.reply.slice(0, cursor), typing: cursor < result.reply.length }
-                  : item
-              ).slice(-40)
-            );
-            if (cursor >= result.reply.length) finishTyping(false);
-          }, 12);
-          request.signal.addEventListener("abort", handleAbort, { once: true });
-          if (request.signal.aborted) handleAbort();
-        });
-        if (request.signal.aborted) return;
-      }
+      const result = await onSend(
+        value,
+        startsNewThread ? null : interactionId,
+        request.signal,
+        selectedFile,
+      );
+      if (request.signal.aborted) return;
+      onDraftChange("");
+      if (selectedFile) onFileChange(null);
+      setInteractionId(result.interaction_id);
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant" as const,
+          content: "",
+          ...(result.image ? { image: result.image } : {}),
+          ...(result.image_prompt ? { imagePrompt: result.image_prompt } : {}),
+          ...(result.filename ? { filename: result.filename } : {}),
+          ...(result.storage_path ? { storagePath: result.storage_path } : {}),
+          typing: result.reply.length > 0,
+        },
+      ].slice(-40));
+      let cursor = 0;
+      const step = Math.max(2, Math.ceil(result.reply.length / 180));
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finishTyping = (interrupted: boolean) => {
+          if (settled) return;
+          settled = true;
+          window.clearInterval(timer);
+          request.signal.removeEventListener("abort", handleAbort);
+          if (interrupted) {
+            setMessages((previous) => previous.map((item) =>
+              item.typing ? { ...item, typing: false } : item
+            ));
+          }
+          resolve();
+        };
+        const handleAbort = () => finishTyping(true);
+        const timer = window.setInterval(() => {
+          cursor = Math.min(cursor + step, result.reply.length);
+          setMessages((previous) =>
+            previous.map((item) =>
+              item.typing
+                ? { ...item, content: result.reply.slice(0, cursor), typing: cursor < result.reply.length }
+                : item
+            ).slice(-40)
+          );
+          if (cursor >= result.reply.length) finishTyping(false);
+        }, 12);
+        request.signal.addEventListener("abort", handleAbort, { once: true });
+        if (request.signal.aborted) handleAbort();
+        if (result.reply.length === 0) finishTyping(false);
+      });
+      if (request.signal.aborted) return;
     } catch (sendError) {
       if (request.signal.aborted) return;
       setError(
@@ -197,13 +218,28 @@ export default function ChatPanel({
           <h3 className="font-semibold text-sm">FRIDAY Communication</h3>
         </div>
 
-        <div className="chat-connection-status" aria-live="polite">
-          <span className={connected ? "is-online" : "is-offline"}>
-            {connected ? "BACKEND CONNECTED" : "BACKEND OFFLINE"}
-          </span>
-          <span className={connected && geminiConfigured ? "is-online" : "is-offline"}>
-            {!connected ? "GEMINI UNAVAILABLE" : geminiConfigured ? "GEMINI KEY FOUND" : "GEMINI KEY MISSING"}
-          </span>
+        <div className="flex items-center gap-4">
+          <div className="chat-connection-status" aria-live="polite">
+            <span className={connected ? "is-online" : "is-offline"}>
+              {connected ? "BACKEND CONNECTED" : "BACKEND OFFLINE"}
+            </span>
+            <span className={connected && geminiConfigured ? "is-online" : "is-offline"}>
+              {!connected ? "GEMINI UNAVAILABLE" : geminiConfigured ? "GEMINI KEY FOUND" : "GEMINI KEY MISSING"}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="text-button"
+            disabled={sending}
+            onClick={() => {
+              setMessages([]);
+              setInteractionId(null);
+              lastInputAtRef.current = null;
+              onNewThread();
+            }}
+          >
+            New chat
+          </button>
         </div>
       </div>
 
@@ -219,16 +255,16 @@ export default function ChatPanel({
           <div className="text-center py-8 text-slate-500">
             <Icon name="bot" size={28} className="mx-auto mb-3" />
             <p className="text-xs">
-                Text chat needs GEMINI_API_KEY. Image prompts can be sent to ChatGPT.
+                Add GEMINI_API_KEY to enable text, file analysis, and Image Studio.
             </p>
           </div>
         )}
 
-        {connected && geminiConfigured && messages.length === 0 && (
+        {connected && messages.length === 0 && (
           <div className="text-center py-10">
             <Icon name="bot" size={32} className="accent-text mx-auto mb-3" />
             <p className="text-sm text-slate-300">
-              Ask FRIDAY anything. Replies come from Gemini through the backend.
+              Ask FRIDAY anything, attach a file, or request an image.
             </p>
           </div>
         )}
@@ -298,6 +334,8 @@ export default function ChatPanel({
             <div className="assistant-bubble chat-bubble text-slate-400">
               {generatingImage ? (
                 <span className="generation-status"><span className="generation-spinner" /> Generating image…</span>
+              ) : selectedFile ? (
+                <span className="generation-status"><span className="generation-spinner" /> Analyzing {selectedFile.name}…</span>
               ) : (
                 "FRIDAY is responding…"
               )}
@@ -312,28 +350,51 @@ export default function ChatPanel({
         )}
       </div>
 
-      <div className="flex gap-2 mt-5 pt-4 border-t border-white/10">
+      <div className="chat-composer mt-5 pt-4 border-t border-white/10">
         <input
-          value={message}
-          onChange={(event) => setMessage(event.target.value)}
+          ref={fileInputRef}
+          type="file"
+          className="sr-only"
+          accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.yaml,.yml,.log,.png,.jpg,.jpeg,.gif,.webp"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0] ?? null;
+            onFileChange(file);
+            event.currentTarget.value = "";
+            setError("");
+          }}
+        />
+        <button
+          type="button"
+          className="chat-attachment-button"
+          aria-label="Attach a file"
+          title="Attach a file"
+          disabled={sending || !connected}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Icon name="upload" size={17} />
+        </button>
+        <textarea
+          ref={messageInputRef}
+          rows={1}
+          value={draft}
+          onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
               void submit();
             }
           }}
-          placeholder="Chat with FRIDAY or ask it to create an image..."
+          placeholder={selectedFile ? `Ask about ${selectedFile.name}…` : "Chat, attach a file, or ask for an image…"}
           disabled={sending || !connected}
-          className="flex-1 min-w-0 bg-slate-900/70 border border-white/10 rounded-xl px-4 py-3 text-sm outline-none focus:border-cyan-500/50"
+          className="chat-composer-input"
         />
-
         <button
           onClick={() => void submit()}
-          disabled={sending || !message.trim() || !connected}
+          disabled={sending || (!draft.trim() && !selectedFile) || !connected}
           className="primary-button disabled:opacity-40"
           aria-label="Send message"
         >
-          <Icon name="send" size={17} />
+          {selectedFile ? "Send" : <Icon name="send" size={17} />}
         </button>
       </div>
     </section>
