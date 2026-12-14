@@ -124,6 +124,8 @@ export interface ChatResponse {
   image_prompt?: string;
   filename?: string;
   storage_path?: string;
+  new_thread?: boolean;
+  navigation_url?: string;
 }
 
 export interface RadioStatus {
@@ -535,6 +537,22 @@ export async function getImageHistory(): Promise<
   );
 
   return result.entries;
+}
+
+export async function recordConversationTurn(
+  question: string,
+  answer: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await apiRequest(
+    "/api/history/record",
+    {
+      method: "POST",
+      body: JSON.stringify({ question, answer }),
+      signal,
+    },
+    30_000,
+  );
 }
 
 export async function deleteChatHistoryEntry(

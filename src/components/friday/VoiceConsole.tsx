@@ -9,13 +9,12 @@ import FormattedResponse from "@/components/ui/FormattedResponse";
 import GeneratedImageOutput from "@/components/ui/GeneratedImageOutput";
 import {
   AUDIO_WS_URL,
-  analyzeFile,
   createWebSocketTicket,
-  generateImage,
+  recordConversationTurn,
   type ChatResponse,
 } from "@/lib/api";
 import { getImageGenerationPrompt } from "@/lib/imageGeneration";
-import { resolveWebsiteUrl } from "@/lib/websiteNavigation";
+import { THREAD_IDLE_THRESHOLD_MS } from "@/lib/conversation";
 
 type VoiceStatus = "ready" | "connecting" | "listening" | "processing" | "error";
 
@@ -23,6 +22,7 @@ interface Props {
   visible: boolean;
   connected: boolean;
   geminiConfigured: boolean;
+  conversationEpoch: number;
   speechLanguage: string;
   speakReplies: boolean;
   systemPrompt: string;
@@ -119,6 +119,7 @@ export default function VoiceConsole({
   visible,
   connected,
   geminiConfigured,
+  conversationEpoch,
   speechLanguage,
   speakReplies,
   systemPrompt,
@@ -141,6 +142,7 @@ export default function VoiceConsole({
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
+  const [requestAbortable, setRequestAbortable] = useState(false);
   const liveSocketRef = useRef<WebSocket | null>(null);
   const pendingSocketRef = useRef<WebSocket | null>(null);
   const microphoneStreamRef = useRef<MediaStream | null>(null);
@@ -159,7 +161,7 @@ export default function VoiceConsole({
   const sessionIdleTimerRef = useRef<number | null>(null);
   const rotateLiveSessionRef = useRef<() => void>(() => {});
   const awaitingNewLiveThreadRef = useRef(false);
-  const lastCommandInputAtRef = useRef<number | null>(null);
+  const conversationEpochRef = useRef(conversationEpoch);
   const activeRequestRef = useRef<AbortController | null>(null);
   const requestSequenceRef = useRef(0);
   const suppressAssistantOutputRef = useRef(false);
@@ -208,6 +210,7 @@ export default function VoiceConsole({
     }
     activeRequestRef.current?.abort();
     activeRequestRef.current = null;
+    setRequestAbortable(false);
     requestSequenceRef.current += 1;
 
     for (const source of playbackSourcesRef.current) {
@@ -346,7 +349,7 @@ export default function VoiceConsole({
         sessionIdleTimerRef.current = window.setTimeout(() => {
           sessionIdleTimerRef.current = null;
           if (liveSocketRef.current) rotateLiveSessionRef.current();
-        }, 45_000);
+        }, THREAD_IDLE_THRESHOLD_MS);
       }
     }
   }, [onUserInput, stopAssistantPlayback, stopLiveAudio]);
@@ -502,9 +505,11 @@ export default function VoiceConsole({
       setVoiceStatus("error");
     }
   }, [connectLiveAudioSocket, onNewThread, stopLiveAudio]);
-  rotateLiveSessionRef.current = () => {
-    void rotateLiveAudioSession();
-  };
+  useEffect(() => {
+    rotateLiveSessionRef.current = () => {
+      void rotateLiveAudioSession();
+    };
+  }, [rotateLiveAudioSession]);
 
   const startLiveAudio = async () => {
     if (!connected) {
@@ -634,6 +639,7 @@ export default function VoiceConsole({
       if (!request) return;
       request.abort();
       activeRequestRef.current = null;
+      setRequestAbortable(false);
       requestSequenceRef.current += 1;
       window.speechSynthesis?.cancel();
       setVoiceStatus("ready");
@@ -681,21 +687,15 @@ export default function VoiceConsole({
       return;
     }
 
-    const now = Date.now();
-    const startsNewThread =
-      !editedMessage &&
-      lastCommandInputAtRef.current !== null &&
-      now - lastCommandInputAtRef.current >= 45_000;
-    if (!editedMessage) lastCommandInputAtRef.current = now;
-    if (startsNewThread) {
-      setMessages([]);
-      setInteractionId(null);
-    }
-
     const userMessageId = editedMessage?.id ?? String(++messageSequenceRef.current);
     const previousInteractionId = editedMessage
       ? editedMessage.previousInteractionId ?? null
-      : startsNewThread ? null : interactionId;
+      : interactionId;
+    const userMessage: ConsoleMessage = {
+      id: userMessageId,
+      role: "user",
+      content: attachment ? `${message}\n\n[Attached: ${attachment.name}]` : message,
+    };
 
     setError("");
     if (editedMessage) {
@@ -709,14 +709,7 @@ export default function VoiceConsole({
       });
       setInteractionId(previousInteractionId);
     } else {
-      setMessages((previous) => [
-        ...previous,
-        {
-          id: userMessageId,
-          role: "user" as const,
-          content: attachment ? `${message}\n\n[Attached: ${attachment.name}]` : message,
-        },
-      ].slice(-40));
+      setMessages((previous) => [...previous, userMessage].slice(-40));
     }
     setEditingMessageId(null);
 
@@ -735,12 +728,15 @@ export default function VoiceConsole({
       setVoiceStatus("processing");
       try {
         const reply = await onRadioChange(radio, enabled);
+        await recordConversationTurn(message, reply);
+        onUserInput();
         const assistantMessage: ConsoleMessage = {
           id: String(++messageSequenceRef.current),
           role: "assistant",
           content: reply,
         };
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
+        if (clearDraftOnSuccess) setCommand("");
         if (speakReplies) speak(reply, speechLanguage);
         setVoiceStatus("ready");
       } catch (radioError) {
@@ -760,40 +756,21 @@ export default function VoiceConsole({
       try {
         const result = await onConnectDevice(kind, deviceName);
         const reply = result.message || `Connecting to ${result.name}.`;
+        await recordConversationTurn(message, reply);
+        onUserInput();
         const assistantMessage: ConsoleMessage = {
           id: String(++messageSequenceRef.current),
           role: "assistant",
           content: reply,
         };
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
+        if (clearDraftOnSuccess) setCommand("");
         if (speakReplies) speak(reply, speechLanguage);
         setVoiceStatus("ready");
       } catch (connectError) {
         setError(connectError instanceof Error ? connectError.message : `Could not connect to that ${kind} device.`);
         setVoiceStatus("error");
       }
-      return;
-    }
-
-    const websiteUrl = !editedMessage && !attachment ? resolveWebsiteUrl(message) : null;
-    if (websiteUrl) {
-      setVoiceStatus("processing");
-      const tab = window.open(websiteUrl, "_blank");
-      const blocked = tab === null;
-      if (tab) tab.opener = null;
-      const siteName = new URL(websiteUrl).hostname.replace(/^www\./, "");
-      const reply = blocked
-        ? `Your browser blocked a new tab for ${siteName}. Use the link below.`
-        : `Opening ${siteName}.`;
-      const assistantMessage: ConsoleMessage = {
-        id: String(++messageSequenceRef.current),
-        role: "assistant",
-        content: reply,
-        ...(blocked ? { link: { href: websiteUrl, label: `Open ${siteName}` } } : {}),
-      };
-      setMessages((previous) => [...previous, assistantMessage].slice(-40));
-      if (speakReplies) speak(reply, speechLanguage);
-      setVoiceStatus("ready");
       return;
     }
 
@@ -821,6 +798,7 @@ export default function VoiceConsole({
     const request = new AbortController();
     const requestSequence = ++requestSequenceRef.current;
     activeRequestRef.current = request;
+    setRequestAbortable(true);
     const unregisterGenerationAbort = registerGenerationAbort(() => request.abort());
     try {
       const result = await onSend(
@@ -842,8 +820,20 @@ export default function VoiceConsole({
         ...(result.image_prompt ? { imagePrompt: result.image_prompt } : {}),
         ...(result.filename ? { filename: result.filename } : {}),
         ...(result.storage_path ? { storagePath: result.storage_path } : {}),
+        ...(result.navigation_url
+          ? {
+              link: {
+                href: result.navigation_url,
+                label: `Open ${new URL(result.navigation_url).hostname.replace(/^www\./, "")}`,
+              },
+            }
+          : {}),
       };
-      setMessages((previous) => [...previous, assistantMessage].slice(-40));
+      setMessages((previous) => (
+        result.new_thread
+          ? [userMessage, assistantMessage]
+          : [...previous, assistantMessage].slice(-40)
+      ));
       setVoiceStatus("ready");
       if (speakReplies) speak(result.reply, speechLanguage);
     } catch (sendError) {
@@ -858,6 +848,7 @@ export default function VoiceConsole({
     } finally {
       unregisterGenerationAbort();
       if (activeRequestRef.current === request) activeRequestRef.current = null;
+      setRequestAbortable(false);
       setGeneratingImage(false);
     }
   }, [
@@ -870,6 +861,7 @@ export default function VoiceConsole({
     onRadioChange,
     onConnectDevice,
     onSend,
+    onUserInput,
     registerGenerationAbort,
     setCommand,
     speakReplies,
@@ -880,6 +872,15 @@ export default function VoiceConsole({
     const conversation = conversationRef.current;
     if (conversation) conversation.scrollTop = conversation.scrollHeight;
   }, [messages, voiceStatus]);
+
+  useEffect(() => {
+    if (conversationEpochRef.current === conversationEpoch) return;
+    conversationEpochRef.current = conversationEpoch;
+    setMessages([]);
+    setInteractionId(null);
+    setEditingMessageId(null);
+    transcriptMessageIdsRef.current = { user: null, assistant: null };
+  }, [conversationEpoch]);
 
   useEffect(() => {
     const input = commandInputRef.current;
@@ -905,14 +906,24 @@ export default function VoiceConsole({
   };
 
   const startNewChat = () => {
-    stopLiveAudio();
     window.speechSynthesis?.cancel();
-    lastCommandInputAtRef.current = null;
+    const liveAudioActive = liveSocketRef.current !== null;
+    if (liveAudioActive) {
+      if (sessionIdleTimerRef.current !== null) {
+        window.clearTimeout(sessionIdleTimerRef.current);
+        sessionIdleTimerRef.current = null;
+      }
+      void rotateLiveAudioSession();
+    } else {
+      activeRequestRef.current?.abort();
+      activeRequestRef.current = null;
+      setRequestAbortable(false);
+    }
     setMessages([]);
     setInteractionId(null);
     setEditingMessageId(null);
     setError("");
-    setVoiceStatus("ready");
+    setVoiceStatus(liveAudioActive ? "listening" : "ready");
     onNewThread();
   };
 
@@ -953,7 +964,7 @@ export default function VoiceConsole({
                 {voiceStatus === "connecting"
                   ? "Connecting live audio…"
                   : voiceStatus === "processing"
-                    ? generatingImage ? "FRIDAY is submitting your image prompt to ChatGPT" : "FRIDAY is working on it"
+                    ? generatingImage ? "FRIDAY is generating your image" : "FRIDAY is working on it"
                     : voiceStatus === "error"
                       ? "FRIDAY is ready for text messages"
                       : "Type a message or start live audio"}
@@ -1045,7 +1056,7 @@ export default function VoiceConsole({
               {voiceStatus === "processing" && (
                 <div className="console-message assistant console-thinking">
                   <div className="console-message-header"><span>FRIDAY</span></div>
-                  <p>                  {generatingImage ? "Generating image…" : selectedFile ? `Analyzing ${selectedFile.name}…` : "Thinking…"}</p>
+                  <p>{generatingImage ? "Generating image…" : selectedFile ? `Analyzing ${selectedFile.name}…` : "Thinking…"}</p>
                 </div>
               )}
             </div>
@@ -1129,7 +1140,7 @@ export default function VoiceConsole({
           aria-pressed={voiceStatus === "listening" || voiceStatus === "connecting"}
           title={voiceStatus === "listening" || voiceStatus === "connecting" ? "Stop live audio" : "Start live audio"}
           disabled={
-            (voiceStatus === "processing" && activeRequestRef.current === null) ||
+            (voiceStatus === "processing" && !requestAbortable) ||
             editingMessageId !== null
           }
         >

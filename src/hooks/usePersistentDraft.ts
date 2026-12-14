@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 
 export default function usePersistentDraft(storageKey: string) {
-  const [draft, setDraft] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const [storedDraft, setStoredDraft] = useState({
+    storageKey,
+    value: "",
+  });
+  const draft = storedDraft.storageKey === storageKey ? storedDraft.value : "";
 
   const updateDraft = useCallback((value: string) => {
-    setDraft(value);
+    setStoredDraft({ storageKey, value });
     try {
       if (value) localStorage.setItem(storageKey, value);
       else localStorage.removeItem(storageKey);
@@ -17,24 +20,14 @@ export default function usePersistentDraft(storageKey: string) {
   }, [storageKey]);
 
   useEffect(() => {
-    setLoaded(false);
+    let value = "";
     try {
-      setDraft(localStorage.getItem(storageKey) ?? "");
+      value = localStorage.getItem(storageKey) ?? "";
     } catch {
-      setDraft("");
+      value = "";
     }
-    setLoaded(true);
+    setStoredDraft({ storageKey, value });
   }, [storageKey]);
-
-  useEffect(() => {
-    if (!loaded) return;
-    try {
-      if (draft) localStorage.setItem(storageKey, draft);
-      else localStorage.removeItem(storageKey);
-    } catch {
-      // Draft editing remains available when browser storage is disabled.
-    }
-  }, [draft, loaded, storageKey]);
 
   return [draft, updateDraft] as const;
 }

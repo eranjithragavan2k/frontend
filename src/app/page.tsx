@@ -15,11 +15,13 @@ import WebsiteAnalyzerPanel from "@/components/features/WebsiteAnalyzerPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, generateImage, getCurrentAccount, logoutAccount, sendChatMessage, setRadio } from "@/lib/api";
+import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, generateImage, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
 import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
 import { getImageGenerationPrompt } from "@/lib/imageGeneration";
+import { resolveWebsiteUrl } from "@/lib/websiteNavigation";
+import { isConversationIdle } from "@/lib/conversation";
 import usePersistentDraft from "@/hooks/usePersistentDraft";
 
 const SPEAK_KEY = "friday-speak-replies-v1";
@@ -80,6 +82,8 @@ export default function Home() {
     let active = true;
     const handleAuthExpired = () => {
       setCurrentUser(null);
+      setSelectedFile(null);
+      conversationRef.current = { lastInputAt: null, interactionId: null };
       setAuthChecking(false);
       setActiveFeature("home");
       setAuthError("Your session expired after 48 hours without activity. Sign in again.");
@@ -215,8 +219,7 @@ export default function Home() {
     ): Promise<ChatResponse> => {
       const now = Date.now();
       const session = conversationRef.current;
-      const startsNewThread =
-        session.lastInputAt !== null && now - session.lastInputAt >= 45_000;
+      const startsNewThread = isConversationIdle(session.lastInputAt, now);
       if (startsNewThread) session.interactionId = null;
       session.lastInputAt = now;
       const interactionId = startsNewThread
@@ -233,34 +236,60 @@ export default function Home() {
           signal,
         );
       } else {
-        const imagePrompt = getImageGenerationPrompt(message);
-        if (imagePrompt !== null) {
-          if (!imagePrompt) {
-            throw new Error("Add a description of the image you want FRIDAY to generate.");
+        const websiteUrl = resolveWebsiteUrl(message);
+        if (websiteUrl) {
+          const tab = window.open("about:blank", "_blank");
+          const siteName = new URL(websiteUrl).hostname.replace(/^www\./, "");
+          const reply = tab
+            ? `Opening ${siteName}.`
+            : `Your browser blocked a new tab for ${siteName}. Use the link below.`;
+          try {
+            await recordConversationTurn(message, reply, signal);
+          } catch (error) {
+            tab?.close();
+            throw error;
           }
-          const image = await generateImage(imagePrompt, signal);
+          if (tab) {
+            tab.opener = null;
+            tab.location.replace(websiteUrl);
+          }
           result = {
-            reply: `Image generated from: ${image.prompt}`,
-            model: "Gemini Image Generation",
+            reply,
+            model: "Website navigation",
             interaction_id: interactionId ?? "",
-            history_saved: image.history_saved,
-            image: image.image,
-            image_prompt: image.prompt,
-            filename: image.filename,
-            storage_path: image.storage_path,
+            history_saved: true,
+            ...(!tab ? { navigation_url: websiteUrl } : {}),
           };
         } else {
-          result = await sendChatMessage(
-            message,
-            interactionId,
-            systemPrompt,
-            signal,
-          );
+          const imagePrompt = getImageGenerationPrompt(message);
+          if (imagePrompt !== null) {
+            if (!imagePrompt) {
+              throw new Error("Add a description of the image you want FRIDAY to generate.");
+            }
+            const image = await generateImage(imagePrompt, signal);
+            result = {
+              reply: `Image generated from: ${image.prompt}`,
+              model: "Gemini Image Generation",
+              interaction_id: interactionId ?? "",
+              history_saved: image.history_saved,
+              image: image.image,
+              image_prompt: image.prompt,
+              filename: image.filename,
+              storage_path: image.storage_path,
+            };
+          } else {
+            result = await sendChatMessage(
+              message,
+              interactionId,
+              systemPrompt,
+              signal,
+            );
+          }
         }
       }
 
       session.interactionId = result.interaction_id || interactionId;
-      return result;
+      return { ...result, new_thread: startsNewThread };
     },
     [systemPrompt],
   );
@@ -269,7 +298,12 @@ export default function Home() {
     setConversationEpoch((current) => current + 1);
   }, []);
   const markVoiceInput = useCallback(() => {
-    conversationRef.current.lastInputAt = Date.now();
+    const now = Date.now();
+    const session = conversationRef.current;
+    if (isConversationIdle(session.lastInputAt, now)) {
+      session.interactionId = null;
+    }
+    session.lastInputAt = now;
   }, []);
   const registerGenerationAbort = useCallback((abort: () => void) => {
     const registration = { id: Symbol("generation"), abort };
@@ -306,6 +340,8 @@ export default function Home() {
   }, [navigationHistory]);
   const handleAuthenticated = useCallback((user: AuthUser) => {
     setCurrentUser(user);
+    setSelectedFile(null);
+    conversationRef.current = { lastInputAt: null, interactionId: null };
     setAuthChecking(false);
     setAuthError("");
     setActiveFeature("home");
@@ -314,6 +350,8 @@ export default function Home() {
     try {
       await logoutAccount();
       setCurrentUser(null);
+      setSelectedFile(null);
+      conversationRef.current = { lastInputAt: null, interactionId: null };
       setActiveFeature("home");
       setAuthError("");
     } catch (error) {
@@ -429,6 +467,7 @@ export default function Home() {
             speechLanguage={speechLanguage}
             speakReplies={speakReplies}
             systemPrompt={systemPrompt}
+            conversationEpoch={conversationEpoch}
             draft={draft}
             onDraftChange={setDraft}
             selectedFile={selectedFile}

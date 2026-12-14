@@ -163,7 +163,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .command-mic { display: grid; place-items: center; width: 37px; height: 37px; flex: 0 0 auto; border: 1px solid rgba(68, 191, 227, .2); border-radius: 9px; color: #80ddec; background: rgba(17, 50, 79, .65); transition: color .18s ease, background .18s ease, border-color .18s ease; }
 .command-mic:hover:not(:disabled) { border-color: rgba(77, 221, 242, .55); color: #c3f8ff; background: rgba(35, 101, 138, .62); }
 .command-mic.is-listening { border-color: rgba(239, 82, 113, .58); color: #fff; background: #c83e5d; }
-.command-send { display: grid; place-items: center; width: 37px; height: 37px; flex: 0 0 auto; border: 0; border-radius: 9px; color: #05213b; background: #29c7df; }
+.command-send { display: grid; place-items: center; width: 54px; height: 37px; flex: 0 0 54px; border: 0; border-radius: 9px; color: #05213b; background: #29c7df; font-size: 11px; font-weight: 600; }
 .command-send:hover:not(:disabled) { background: #77e9f5; }
 .command-new-chat { display: grid; place-items: center; width: 37px; height: 37px; flex: 0 0 auto; border: 1px solid rgba(68, 191, 227, .25); border-radius: 9px; color: #9ce8f3; background: rgba(17, 50, 79, .65); transition: color .18s ease, background .18s ease, border-color .18s ease; }
 .command-new-chat:hover:not(:disabled) { border-color: var(--cyan); color: #e4fcff; background: rgba(35, 101, 138, .62); }
@@ -222,6 +222,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .chat-composer-input:focus { border-color: rgba(34, 211, 238, .5); }
 .chat-attachment-button { display: inline-grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 10px; background: rgba(11, 33, 63, .72); color: #9cc9e6; }
 .chat-attachment-button:disabled { cursor: not-allowed; opacity: .45; }
+.chat-composer .primary-button { width: 54px; height: 42px; flex: 0 0 54px; }
 .file-analysis-controls { display: grid; gap: 12px; margin-top: 16px; }
 .file-analysis-controls textarea { width: 100%; min-height: 78px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; outline: none; background: rgba(5, 21, 50, .58); color: #e6f0ff; font-size: 13px; resize: vertical; }
 .file-analysis-controls textarea:focus { border-color: rgba(34, 211, 238, .5); }
