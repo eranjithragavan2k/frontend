@@ -23,6 +23,7 @@ interface Props {
   connected: boolean;
   geminiConfigured: boolean;
   draftStorageKey: string;
+  registerGenerationAbort: (abort: () => void) => () => void;
   onSend: (
     message: string,
     previousInteractionId: string | null,
@@ -34,6 +35,7 @@ export default function ChatPanel({
   connected,
   geminiConfigured,
   draftStorageKey,
+  registerGenerationAbort,
   onSend,
 }: Props) {
   const [message, setMessage] = usePersistentDraft(draftStorageKey);
@@ -110,6 +112,7 @@ export default function ChatPanel({
     if (imagePrompt !== null) setGeneratingImage(true);
     const request = new AbortController();
     activeRequestRef.current = request;
+    const unregisterGenerationAbort = registerGenerationAbort(() => request.abort());
 
     try {
       if (imagePrompt !== null) {
@@ -138,17 +141,36 @@ export default function ChatPanel({
         ].slice(-40));
         let cursor = 0;
         const step = Math.max(2, Math.ceil(result.reply.length / 180));
-        const timer = window.setInterval(() => {
-          cursor = Math.min(cursor + step, result.reply.length);
-          setMessages((previous) =>
-            previous.map((item) =>
-              item.typing
-                ? { ...item, content: result.reply.slice(0, cursor), typing: cursor < result.reply.length }
-                : item
-            ).slice(-40)
-          );
-          if (cursor >= result.reply.length) window.clearInterval(timer);
-        }, 12);
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finishTyping = (interrupted: boolean) => {
+            if (settled) return;
+            settled = true;
+            window.clearInterval(timer);
+            request.signal.removeEventListener("abort", handleAbort);
+            if (interrupted) {
+              setMessages((previous) => previous.map((item) =>
+                item.typing ? { ...item, typing: false } : item
+              ));
+            }
+            resolve();
+          };
+          const handleAbort = () => finishTyping(true);
+          const timer = window.setInterval(() => {
+            cursor = Math.min(cursor + step, result.reply.length);
+            setMessages((previous) =>
+              previous.map((item) =>
+                item.typing
+                  ? { ...item, content: result.reply.slice(0, cursor), typing: cursor < result.reply.length }
+                  : item
+              ).slice(-40)
+            );
+            if (cursor >= result.reply.length) finishTyping(false);
+          }, 12);
+          request.signal.addEventListener("abort", handleAbort, { once: true });
+          if (request.signal.aborted) handleAbort();
+        });
+        if (request.signal.aborted) return;
       }
     } catch (sendError) {
       if (request.signal.aborted) return;
@@ -158,6 +180,7 @@ export default function ChatPanel({
           : "FRIDAY could not send that message."
       );
     } finally {
+      unregisterGenerationAbort();
       if (activeRequestRef.current === request) {
         activeRequestRef.current = null;
         setSending(false);

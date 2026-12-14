@@ -1,10 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export default function usePersistentDraft(storageKey: string) {
   const [draft, setDraft] = useState("");
   const [loaded, setLoaded] = useState(false);
+
+  const updateDraft = useCallback((value: string) => {
+    setDraft(value);
+    try {
+      if (value) localStorage.setItem(storageKey, value);
+      else localStorage.removeItem(storageKey);
+    } catch {
+      // Draft editing remains available when browser storage is disabled.
+    }
+  }, [storageKey]);
 
   useEffect(() => {
     setLoaded(false);
@@ -26,5 +36,5 @@ export default function usePersistentDraft(storageKey: string) {
     }
   }, [draft, loaded, storageKey]);
 
-  return [draft, setDraft] as const;
+  return [draft, updateDraft] as const;
 }

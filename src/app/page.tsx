@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 
 import AuthPanel from "@/components/auth/AuthPanel";
@@ -44,6 +44,10 @@ function scopedPreferenceKey(key: string, userId: string): string {
 }
 
 export default function Home() {
+  const activeGenerationAbortRef = useRef(new Set<{
+    id: symbol;
+    abort: () => void;
+  }>());
   const [activeFeature, setActiveFeature] = useState<FeatureId>("home");
   const [navigationHistory, setNavigationHistory] = useState<FeatureId[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -235,6 +239,16 @@ export default function Home() {
     },
     [systemPrompt],
   );
+  const registerGenerationAbort = useCallback((abort: () => void) => {
+    const registration = { id: Symbol("generation"), abort };
+    activeGenerationAbortRef.current.add(registration);
+    return () => {
+      activeGenerationAbortRef.current.delete(registration);
+    };
+  }, []);
+  const interruptGeneration = useCallback(() => {
+    for (const request of activeGenerationAbortRef.current) request.abort();
+  }, []);
   const handleOpenApplication = useCallback(
     (applicationId: string, workingDirectory?: string) =>
       openDesktopApplication(applicationId, workingDirectory),
@@ -289,7 +303,8 @@ export default function Home() {
       case "home":
         return null;
       case "chat":
-        return <div className="content-narrow"><ChatPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draftStorageKey={`friday-chat-draft:${currentUser.id}`} onSend={handleSend} /></div>;
+        if (!currentUser) return null;
+        return <div className="content-narrow"><ChatPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draftStorageKey={`friday-chat-draft:${currentUser.id}`} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
       case "history":
         return <HistoryPanel />;
       case "image":
@@ -391,6 +406,8 @@ export default function Home() {
             speakReplies={speakReplies}
             systemPrompt={systemPrompt}
             draftStorageKey={`friday-console-draft:${currentUser.id}`}
+            registerGenerationAbort={registerGenerationAbort}
+            onBargeIn={interruptGeneration}
             onSend={handleSend}
             onOpenApplication={handleOpenApplication}
             onRadioChange={handleRadioChange}

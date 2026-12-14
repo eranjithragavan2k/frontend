@@ -28,6 +28,8 @@ interface Props {
   speakReplies: boolean;
   systemPrompt: string;
   draftStorageKey: string;
+  registerGenerationAbort: (abort: () => void) => () => void;
+  onBargeIn: () => void;
   onSend: (
     message: string,
     previousInteractionId: string | null,
@@ -116,6 +118,8 @@ export default function VoiceConsole({
   speakReplies,
   systemPrompt,
   draftStorageKey,
+  registerGenerationAbort,
+  onBargeIn,
   onSend,
   onOpenApplication,
   onRadioChange,
@@ -558,21 +562,18 @@ export default function VoiceConsole({
           activeSocket.readyState !== WebSocket.OPEN
         ) return;
         const input = event.inputBuffer.getChannelData(0);
-        if (
-          assistantOutputActiveRef.current ||
-          playbackSourcesRef.current.size > 0
-        ) {
-          let energy = 0;
-          for (const sample of input) energy += sample * sample;
-          const rms = Math.sqrt(energy / input.length);
-          bargeInFramesRef.current = rms >= 0.035 ? bargeInFramesRef.current + 1 : 0;
-          if (bargeInFramesRef.current >= 2) {
-            bargeInFramesRef.current = 0;
-            stopAssistantPlayback();
-            setVoiceStatus("listening");
-          }
-        } else {
+        let energy = 0;
+        for (const sample of input) energy += sample * sample;
+        const rms = Math.sqrt(energy / input.length);
+        bargeInFramesRef.current = rms >= 0.035 ? bargeInFramesRef.current + 1 : 0;
+        if (bargeInFramesRef.current >= 2) {
           bargeInFramesRef.current = 0;
+          if (assistantOutputActiveRef.current || playbackSourcesRef.current.size > 0) {
+            stopAssistantPlayback();
+          }
+          window.speechSynthesis?.cancel();
+          onBargeIn();
+          setVoiceStatus("listening");
         }
         const pcm = encodePcm16(input, audioContext.sampleRate);
         if (pcm.byteLength > 0) {
@@ -846,6 +847,7 @@ export default function VoiceConsole({
     const request = new AbortController();
     const requestSequence = ++requestSequenceRef.current;
     activeRequestRef.current = request;
+    const unregisterGenerationAbort = registerGenerationAbort(() => request.abort());
     try {
       const result = await onSend(message, previousInteractionId, request.signal);
       if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
@@ -874,6 +876,9 @@ export default function VoiceConsole({
           : "FRIDAY could not complete that request.";
       setError(detail);
       setVoiceStatus("error");
+    } finally {
+      unregisterGenerationAbort();
+      if (activeRequestRef.current === request) activeRequestRef.current = null;
     }
   }, [
     applications,
@@ -886,6 +891,7 @@ export default function VoiceConsole({
     onRadioChange,
     onConnectDevice,
     onSend,
+    registerGenerationAbort,
     speakReplies,
     speechLanguage,
     stopLiveAudio,
@@ -1060,15 +1066,6 @@ export default function VoiceConsole({
           aria-label="Message FRIDAY"
           disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening"}
         />
-        {voiceStatus === "listening" && (
-          <div className="command-listening-indicator" role="status" aria-label="Listening">
-            <div className="voice-wave" aria-hidden="true">
-              {[0, 1, 2, 3, 4].map((bar) => (
-                <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
-              ))}
-            </div>
-          </div>
-        )}
         {editingMessageId && (
           <button
             type="button"
@@ -1098,6 +1095,15 @@ export default function VoiceConsole({
         >
           <Icon name={voiceStatus === "listening" || voiceStatus === "connecting" ? "close" : "mic"} size={18} />
         </button>
+        {voiceStatus === "listening" && (
+          <div className="command-listening-indicator" role="status" aria-label="Listening">
+            <div className="voice-wave" aria-hidden="true">
+              {[0, 1, 2, 3, 4].map((bar) => (
+                <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
+              ))}
+            </div>
+          </div>
+        )}
         <button
           type="submit"
           className="command-send"
