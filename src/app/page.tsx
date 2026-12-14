@@ -39,6 +39,10 @@ function readString(key: string, fallback: string): string {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
 }
 
+function scopedPreferenceKey(key: string, userId: string): string {
+  return `${key}:${userId}`;
+}
+
 export default function Home() {
   const [activeFeature, setActiveFeature] = useState<FeatureId>("home");
   const [navigationHistory, setNavigationHistory] = useState<FeatureId[]>([]);
@@ -56,6 +60,7 @@ export default function Home() {
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsLoadedFor, setSettingsLoadedFor] = useState<string | null>(null);
   const [clock, setClock] = useState("");
 
   useEffect(() => {
@@ -92,40 +97,49 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    if (!currentUser) {
+      setSettingsLoaded(false);
+      setSettingsLoadedFor(null);
+      return;
+    }
+
+    setSettingsLoaded(false);
+    setSettingsLoadedFor(null);
     const timer = window.setTimeout(() => {
-      setSpeakReplies(readBoolean(SPEAK_KEY, false));
-      setSpeechLanguage(readString(LANGUAGE_KEY, "en-US"));
-      setThemeId(readString(THEME_KEY, DEFAULT_THEME_ID));
-      setSystemPrompt(readString(SYSTEM_PROMPT_KEY, ""));
+      setSpeakReplies(readBoolean(scopedPreferenceKey(SPEAK_KEY, currentUser.id), false));
+      setSpeechLanguage(readString(scopedPreferenceKey(LANGUAGE_KEY, currentUser.id), "en-US"));
+      setThemeId(readString(scopedPreferenceKey(THEME_KEY, currentUser.id), DEFAULT_THEME_ID));
+      setSystemPrompt(readString(scopedPreferenceKey(SYSTEM_PROMPT_KEY, currentUser.id), ""));
       setSettingsLoaded(true);
+      setSettingsLoadedFor(currentUser.id);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
-    if (settingsLoaded) {
-      try { localStorage.setItem(SPEAK_KEY, String(speakReplies)); } catch { /* Preferences remain usable without storage. */ }
+    if (currentUser && settingsLoaded && settingsLoadedFor === currentUser.id) {
+      try { localStorage.setItem(scopedPreferenceKey(SPEAK_KEY, currentUser.id), String(speakReplies)); } catch { /* Preferences remain usable without storage. */ }
     }
-  }, [speakReplies, settingsLoaded]);
+  }, [currentUser, speakReplies, settingsLoaded, settingsLoadedFor]);
 
   useEffect(() => {
-    if (settingsLoaded) {
-      try { localStorage.setItem(LANGUAGE_KEY, speechLanguage); } catch { /* Preferences remain usable without storage. */ }
+    if (currentUser && settingsLoaded && settingsLoadedFor === currentUser.id) {
+      try { localStorage.setItem(scopedPreferenceKey(LANGUAGE_KEY, currentUser.id), speechLanguage); } catch { /* Preferences remain usable without storage. */ }
     }
-  }, [speechLanguage, settingsLoaded]);
+  }, [currentUser, speechLanguage, settingsLoaded, settingsLoadedFor]);
 
   useEffect(() => {
-    if (!settingsLoaded) return;
+    if (!currentUser || !settingsLoaded || settingsLoadedFor !== currentUser.id) return;
     const theme = getFridayTheme(themeId);
     applyFridayTheme(theme);
-    try { localStorage.setItem(THEME_KEY, theme.id); } catch { /* Preferences remain usable without storage. */ }
-  }, [themeId, settingsLoaded]);
+    try { localStorage.setItem(scopedPreferenceKey(THEME_KEY, currentUser.id), theme.id); } catch { /* Preferences remain usable without storage. */ }
+  }, [currentUser, themeId, settingsLoaded, settingsLoadedFor]);
 
   useEffect(() => {
-    if (settingsLoaded) {
-      try { localStorage.setItem(SYSTEM_PROMPT_KEY, systemPrompt); } catch { /* Prompt remains usable for this session. */ }
+    if (currentUser && settingsLoaded && settingsLoadedFor === currentUser.id) {
+      try { localStorage.setItem(scopedPreferenceKey(SYSTEM_PROMPT_KEY, currentUser.id), systemPrompt); } catch { /* Prompt remains usable for this session. */ }
     }
-  }, [systemPrompt, settingsLoaded]);
+  }, [currentUser, systemPrompt, settingsLoaded, settingsLoadedFor]);
 
   useEffect(() => {
     const updateClock = () => setClock(new Date().toLocaleTimeString([], {
@@ -304,10 +318,13 @@ export default function Home() {
     }
   };
 
-  if (authChecking || !currentUser) {
+  const accountSetupPending = Boolean(
+    currentUser && settingsLoadedFor !== currentUser.id
+  );
+  if (authChecking || !currentUser || accountSetupPending) {
     return (
       <AuthPanel
-        checking={authChecking}
+        checking={authChecking || accountSetupPending}
         error={authError || (backendStatus === "offline" ? backendError : "")}
         onAuthenticated={handleAuthenticated}
       />

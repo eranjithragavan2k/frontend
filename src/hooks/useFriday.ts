@@ -28,7 +28,7 @@ export function useFriday() {
               socket.send(JSON.stringify({ type: "authenticate", ticket }));
             }
           })
-          .catch(() => socket?.close(1008, "Sign-in is required."));
+          .catch(() => socket?.close(1000, "Sign-in is required."));
       };
 
       socket.onmessage = (event) => {
