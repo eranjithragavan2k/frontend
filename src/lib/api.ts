@@ -1,9 +1,17 @@
- // ==========================================
- // BACKEND CONFIGURATION
- // ==========================================
 
-// HTTP requests go through the Next.js rewrite
-// configured in next.config.ts.
+"use client";
+
+// ==========================================
+// FRIDAY API CLIENT
+// src/lib/api.ts
+// ==========================================
+
+// ==========================================
+// BACKEND CONFIGURATION
+// ==========================================
+
+// All HTTP requests use the same-origin Next.js proxy.
+// next.config.ts forwards /_friday-api/* to the Render backend.
 export const API_BASE = "/_friday-api";
 
 // Direct backend URL is used only for WebSocket connections.
@@ -14,7 +22,9 @@ const DEFAULT_BACKEND_URL =
 
 const configuredBackendUrl = (
   process.env.NEXT_PUBLIC_API_URL || DEFAULT_BACKEND_URL
-).trim().replace(/\/+$/, "");
+)
+  .trim()
+  .replace(/\/+$/, "");
 
 function validateBackendUrl(value: string): URL {
   let url: URL;
@@ -78,3 +88,21 @@ function createWebSocketUrl(): string {
 }
 
 export const WS_URL = createWebSocketUrl();
+
+// ==========================================
+// KEEP THE REST OF YOUR EXISTING API CLIENT
+// ==========================================
+
+// Do not delete the interfaces, apiRequest(), or API functions below.
+// Keep all existing exports, including:
+// checkBackend
+// sendChatMessage
+// getChatHistory
+// getImageHistory
+// generateImage
+// automateMicrosoftOffice
+// getDesktopApplications
+// openDesktopApplication
+// getSystemStats
+// uploadFile
+// connectFridayWebSocket
