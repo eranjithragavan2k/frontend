@@ -138,6 +138,7 @@ export default function VoiceConsole({
   const playbackTimeRef = useRef(0);
   const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>());
   const bargeInFramesRef = useRef(0);
+  const assistantOutputActiveRef = useRef(false);
   const transcriptMessageIdsRef = useRef<Record<"user" | "assistant", string | null>>({
     user: null,
     assistant: null,
@@ -217,12 +218,14 @@ export default function VoiceConsole({
     processorRef.current = null;
     muteGainRef.current = null;
     transcriptMessageIdsRef.current = { user: null, assistant: null };
+    assistantOutputActiveRef.current = false;
     suppressAssistantOutputRef.current = false;
     awaitingNewLiveThreadRef.current = false;
   }, []);
 
   const stopAssistantPlayback = useCallback(() => {
     suppressAssistantOutputRef.current = true;
+    assistantOutputActiveRef.current = false;
     for (const source of playbackSourcesRef.current) {
       try {
         source.stop();
@@ -248,6 +251,7 @@ export default function VoiceConsole({
         samples[index] = view.getInt16(index * 2, true) / 0x8000;
       }
 
+      assistantOutputActiveRef.current = true;
       const source = context.createBufferSource();
       source.buffer = audioBuffer;
       source.connect(context.destination);
@@ -290,9 +294,13 @@ export default function VoiceConsole({
     }
 
     const role = message.role;
-    if (role === "assistant" && suppressAssistantOutputRef.current) return;
-    if (role === "user") {
+    if (role === "assistant" && suppressAssistantOutputRef.current) {
       suppressAssistantOutputRef.current = false;
+    }
+    if (role === "assistant") {
+      assistantOutputActiveRef.current = !message.finished;
+    }
+    if (role === "user") {
       if (sessionIdleTimerRef.current !== null) {
         window.clearTimeout(sessionIdleTimerRef.current);
         sessionIdleTimerRef.current = null;
@@ -551,7 +559,10 @@ export default function VoiceConsole({
           activeSocket.readyState !== WebSocket.OPEN
         ) return;
         const input = event.inputBuffer.getChannelData(0);
-        if (playbackSourcesRef.current.size > 0) {
+        if (
+          assistantOutputActiveRef.current ||
+          playbackSourcesRef.current.size > 0
+        ) {
           let energy = 0;
           for (const sample of input) energy += sample * sample;
           const rms = Math.sqrt(energy / input.length);
