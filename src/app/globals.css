@@ -224,8 +224,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .chat-composer-input:focus { border-color: rgba(34, 211, 238, .5); }
 .chat-attachment-button { display: inline-grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 10px; background: rgba(11, 33, 63, .72); color: #9cc9e6; }
 .chat-attachment-button:disabled { cursor: not-allowed; opacity: .45; }
-.chat-file-preview { position: relative; display: grid; justify-items: center; gap: 6px; width: fit-content; max-width: min(220px, 100%); padding: 8px; border: 1px solid rgba(95, 177, 226, .2); border-radius: 10px; background: rgba(11, 33, 63, .55); color: #9cc9e6; }
-.chat-file-preview img { width: 72px; height: 56px; border-radius: 6px; object-fit: cover; }
+.chat-file-preview { position: relative; display: grid; justify-items: center; gap: 6px; width: fit-content; max-width: min(220px, calc(100% - 50px)); margin-left: 50px; padding: 8px; border: 1px solid rgba(95, 177, 226, .2); border-radius: 10px; background: rgba(11, 33, 63, .55); color: #9cc9e6; }
+.chat-file-preview img { width: 96px; height: 72px; border-radius: 6px; object-fit: cover; }
 .chat-file-name { max-width: 100%; overflow: hidden; color: #c6d8ed; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .chat-file-remove { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid rgba(255,255,255,.14); border-radius: 7px; background: rgba(5, 21, 50, .85); color: #d3e2f4; }
 .chat-file-remove:disabled { cursor: not-allowed; opacity: .45; }
