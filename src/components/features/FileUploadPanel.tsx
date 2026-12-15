@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import FormattedResponse from "@/components/ui/FormattedResponse";
 import Icon from "@/components/ui/Icon";
 import type { ChatResponse } from "@/lib/api";
+
+const DEFAULT_SUMMARIZATION_PROMPT =
+  "Summarize this document and list its key points.";
 
 interface Props {
   connected: boolean;
@@ -33,9 +36,40 @@ export default function FileUploadPanel({
   const [response, setResponse] = useState<ChatResponse | null>(null);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const filePreviewUrlRef = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (filePreviewUrlRef.current) {
+        URL.revokeObjectURL(filePreviewUrlRef.current);
+      }
+    };
+  }, []);
+
+  const updateSelectedFile = (file: File | null) => {
+    onFileChange(file);
+    if (filePreviewUrlRef.current) {
+      URL.revokeObjectURL(filePreviewUrlRef.current);
+    }
+    const previewUrl = file?.type.startsWith("image/")
+      ? URL.createObjectURL(file)
+      : null;
+    filePreviewUrlRef.current = previewUrl;
+    setFilePreviewUrl(previewUrl);
+    setResponse(null);
+    setError("");
+
+    if (file && !draft.trim()) {
+      onDraftChange(DEFAULT_SUMMARIZATION_PROMPT);
+    } else if (!file && draft === DEFAULT_SUMMARIZATION_PROMPT) {
+      onDraftChange("");
+    }
+  };
 
   const submit = async () => {
-    if (!selectedFile || sending) return;
+    if (!selectedFile || !draft.trim() || sending) return;
     if (selectedFile.size > 10 * 1024 * 1024) {
       setError("Files must be 10 MB or smaller.");
       return;
@@ -45,9 +79,14 @@ export default function FileUploadPanel({
     setError("");
     setResponse(null);
     try {
-      const result = await onSend(draft, null, undefined, selectedFile);
+      const result = await onSend(draft.trim(), null, undefined, selectedFile);
       setResponse(result);
       onFileChange(null);
+      if (filePreviewUrlRef.current) {
+        URL.revokeObjectURL(filePreviewUrlRef.current);
+      }
+      filePreviewUrlRef.current = null;
+      setFilePreviewUrl(null);
       onDraftChange("");
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "Could not analyze this file.");
@@ -65,46 +104,72 @@ export default function FileUploadPanel({
         Files are processed in memory and are not retained by the backend.
       </p>
 
-      <label className={`file-dropzone ${!connected ? "is-disabled" : ""}`}>
+      <div className={`file-dropzone ${!connected ? "is-disabled" : ""}`}>
         <input
+          ref={fileInputRef}
           type="file"
+          className="sr-only"
           disabled={!connected || sending}
           accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.yaml,.yml,.log,.png,.jpg,.jpeg,.gif,.webp"
           onChange={(event) => {
-            onFileChange(event.currentTarget.files?.[0] ?? null);
+            updateSelectedFile(event.currentTarget.files?.[0] ?? null);
             event.currentTarget.value = "";
-            setError("");
           }}
         />
-        <span className="file-drop-icon"><Icon name="upload" size={25} /></span>
+        <button
+          type="button"
+          className="file-drop-icon-button"
+          aria-label="Choose a file to analyze"
+          title="Choose a file to analyze"
+          disabled={!connected || sending}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Icon name="upload" size={25} />
+        </button>
         <strong>{selectedFile ? selectedFile.name : "Choose a file from this device"}</strong>
         <span>PDF, DOCX, PPTX, XLSX, text, or common image · maximum 10 MB</span>
-        <span className="file-pick-button">Browse files</span>
-      </label>
+      </div>
 
       {selectedFile && (
-        <div className="file-analysis-controls">
-          <textarea
-            value={draft}
-            onChange={(event) => onDraftChange(event.target.value)}
-            rows={3}
-            placeholder="Summarize this document, create MCQs, make a mind map, or ask a question…"
-            disabled={sending}
-          />
-          <div className="flex items-center justify-between gap-3">
-            <button type="button" className="text-button" disabled={sending} onClick={() => onFileChange(null)}>
-              Remove file
-            </button>
-            <button
-              type="button"
-              className="primary-button px-4 py-2 text-sm disabled:opacity-40"
-              disabled={!connected || !geminiConfigured || sending}
-              onClick={() => void submit()}
-            >
-              {sending ? "Analyzing…" : "Send"}
-            </button>
+        <>
+          <div className="file-selected-preview" aria-live="polite">
+            {filePreviewUrl ? (
+              <img src={filePreviewUrl} alt={`Preview of ${selectedFile.name}`} />
+            ) : (
+              <span className="file-selected-icon"><Icon name="file" size={24} /></span>
+            )}
+            <span className="file-selected-name" title={selectedFile.name}>
+              {selectedFile.name}
+            </span>
           </div>
-        </div>
+          <div className="file-analysis-controls">
+            <textarea
+              value={draft}
+              onChange={(event) => onDraftChange(event.target.value)}
+              rows={3}
+              placeholder="Summarize this document, create MCQs, make a mind map, or ask a question…"
+              disabled={sending}
+            />
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                className="text-button"
+                disabled={sending}
+                onClick={() => updateSelectedFile(null)}
+              >
+                Remove file
+              </button>
+              <button
+                type="button"
+                className="primary-button px-4 py-2 text-sm disabled:opacity-40"
+                disabled={!connected || !geminiConfigured || sending || !draft.trim()}
+                onClick={() => void submit()}
+              >
+                {sending ? "Analyzing…" : "Send"}
+              </button>
+            </div>
+          </div>
+        </>
       )}
 
       {!connected && <p className="feature-error">The backend is offline. Start it to analyze files.</p>}
