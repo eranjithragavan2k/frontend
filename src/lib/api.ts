@@ -107,7 +107,6 @@ export interface HealthResponse {
   chat_history_database: "connected" | "disconnected";
   database_type?: string;
   gemini: "configured" | "not_configured";
-  gemini_image?: "configured" | "not_configured";
   timestamp: string;
 }
 
@@ -121,10 +120,6 @@ export interface ChatResponse {
   model: string;
   interaction_id: string;
   history_saved?: boolean;
-  image?: string;
-  image_prompt?: string;
-  filename?: string;
-  storage_path?: string;
   new_thread?: boolean;
   navigation_url?: string;
 }
@@ -181,21 +176,41 @@ export interface StoredChatHistoryEntry {
   created_at: string;
 }
 
-export interface StoredImageHistoryEntry {
+export interface ShoppingProduct {
   id: string;
-  user_chat: string;
-  gen_image: string;
-  created_at: string;
+  name: string;
+  price: string;
+  source: string;
+  link: string;
+  image_url: string | null;
 }
 
-export interface GeneratedImageResponse {
-  id: string;
-  prompt: string;
-  image: string;
-  created_at: string;
-  filename?: string;
-  storage_path?: string;
-  history_saved?: boolean;
+export interface ShoppingSource {
+  title: string;
+  url: string;
+  image_url: string | null;
+}
+
+export interface ShoppingOffer {
+  site: string;
+  title: string;
+  price: string;
+  total: string | null;
+  shipping: string | null;
+  link: string | null;
+}
+
+export interface ShoppingSearchResponse {
+  query: string;
+  products: ShoppingProduct[];
+  sources: ShoppingSource[];
+}
+
+export interface ShoppingCompareResponse {
+  product_name: string;
+  offers: ShoppingOffer[];
+  recommendation: string;
+  sources: ShoppingSource[];
 }
 
 export interface ProjectEntry {
@@ -236,13 +251,13 @@ async function getErrorMessage(
 
   if (!body) {
     if (response.status === 502) {
-      return "Image generation is temporarily unavailable. The backend did not respond successfully. Please try again later.";
+      return "The FRIDAY service did not respond successfully. Please try again later.";
     }
     if (response.status === 503) {
-      return "Image generation is unavailable because Gemini or the backend is temporarily unavailable.";
+      return "The FRIDAY service or a required provider is temporarily unavailable.";
     }
     if (response.status === 504) {
-      return "Image generation timed out. Please try again.";
+      return "The FRIDAY service timed out. Please try again.";
     }
     return (
       `API request failed: ${response.status} ` +
@@ -275,7 +290,7 @@ async function getErrorMessage(
         return "The backend service is temporarily unavailable. Please try again.";
       }
       if (response.status === 504) {
-        return "The backend timed out before image generation completed.";
+        return "The backend timed out before completing the request.";
       }
     }
     return trimmed || `API request failed: ${response.status} ${response.statusText}`;
@@ -547,20 +562,6 @@ export async function getChatHistory(): Promise<
   return result.entries;
 }
 
-export async function getImageHistory(): Promise<
-  StoredImageHistoryEntry[]
-> {
-  const result = await apiRequest<{
-    entries: StoredImageHistoryEntry[];
-  }>(
-    "/api/history/images",
-    {},
-    15_000
-  );
-
-  return result.entries;
-}
-
 export async function recordConversationTurn(
   question: string,
   answer: string,
@@ -588,17 +589,6 @@ export async function deleteChatHistoryEntry(
   );
 }
 
-export async function deleteImageHistoryEntry(
-  id: string
-): Promise<void> {
-  await apiRequest(
-    `/api/history/images/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-    }
-  );
-}
-
 export async function importChatHistory(
   entries: StoredChatHistoryEntry[]
 ): Promise<{
@@ -616,21 +606,37 @@ export async function importChatHistory(
 }
 
 // ==========================================
-// IMAGE GENERATION
+// SMART SHOPPING
 // ==========================================
 
-export async function generateImage(
-  prompt: string,
+export async function searchShoppingProducts(
+  query: string,
   signal?: AbortSignal,
-): Promise<GeneratedImageResponse> {
-  return apiRequest<GeneratedImageResponse>(
-    "/api/images/generate",
+): Promise<ShoppingSearchResponse> {
+  return apiRequest<ShoppingSearchResponse>(
+    "/api/shopping/search",
     {
       method: "POST",
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ query }),
       signal,
     },
-    180_000
+    45_000,
+  );
+}
+
+export async function compareShoppingProduct(
+  query: string,
+  productName: string,
+  signal?: AbortSignal,
+): Promise<ShoppingCompareResponse> {
+  return apiRequest<ShoppingCompareResponse>(
+    "/api/shopping/compare",
+    {
+      method: "POST",
+      body: JSON.stringify({ query, product_name: productName }),
+      signal,
+    },
+    90_000,
   );
 }
 

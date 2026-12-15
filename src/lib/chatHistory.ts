@@ -1,4 +1,4 @@
-import { getChatHistory, getImageHistory, importChatHistory } from "@/lib/api";
+import { getChatHistory, importChatHistory } from "@/lib/api";
 
 export interface ChatHistoryEntry {
   id: string;
@@ -75,12 +75,3 @@ export async function loadChatHistory(): Promise<ChatHistoryEntry[]> {
   })).slice(0, MAX_HISTORY_ENTRIES);
 }
 
-export async function loadImageHistory() {
-  const entries = await getImageHistory();
-  return entries.slice(0, MAX_HISTORY_ENTRIES).map((entry) => ({
-    id: entry.id,
-    userChat: entry.user_chat,
-    image: entry.gen_image,
-    createdAt: entry.created_at,
-  }));
-}

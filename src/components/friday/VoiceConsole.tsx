@@ -6,14 +6,12 @@ import Image from "next/image";
 
 import Icon from "@/components/ui/Icon";
 import FormattedResponse from "@/components/ui/FormattedResponse";
-import GeneratedImageOutput from "@/components/ui/GeneratedImageOutput";
 import {
   AUDIO_WS_URL,
   createWebSocketTicket,
   recordConversationTurn,
   type ChatResponse,
 } from "@/lib/api";
-import { getImageGenerationPrompt } from "@/lib/imageGeneration";
 import { THREAD_IDLE_THRESHOLD_MS } from "@/lib/conversation";
 
 type VoiceStatus = "ready" | "connecting" | "listening" | "processing" | "error";
@@ -54,10 +52,6 @@ interface ConsoleMessage {
   content: string;
   editable?: boolean;
   previousInteractionId?: string | null;
-  image?: string;
-  imagePrompt?: string;
-  filename?: string;
-  storagePath?: string;
   link?: { href: string; label: string };
 }
 
@@ -137,7 +131,6 @@ export default function VoiceConsole({
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-  const [generatingImage, setGeneratingImage] = useState(false);
   const [requestAbortable, setRequestAbortable] = useState(false);
   const liveSocketRef = useRef<WebSocket | null>(null);
   const pendingSocketRef = useRef<WebSocket | null>(null);
@@ -765,14 +758,7 @@ export default function VoiceConsole({
       return;
     }
 
-    const imagePrompt = getImageGenerationPrompt(message);
-    if (imagePrompt !== null && !imagePrompt) {
-      setError("Add a description of the image you want FRIDAY to generate.");
-      setVoiceStatus("error");
-      return;
-    }
     setVoiceStatus("processing");
-    setGeneratingImage(imagePrompt !== null);
     if (!editedMessage) {
       setMessages((previous) => previous.map((item) =>
         item.id === userMessageId
@@ -799,10 +785,6 @@ export default function VoiceConsole({
         id: String(++messageSequenceRef.current),
         role: "assistant",
         content: result.reply,
-        ...(result.image ? { image: result.image } : {}),
-        ...(result.image_prompt ? { imagePrompt: result.image_prompt } : {}),
-        ...(result.filename ? { filename: result.filename } : {}),
-        ...(result.storage_path ? { storagePath: result.storage_path } : {}),
         ...(result.navigation_url
           ? {
               link: {
@@ -832,7 +814,6 @@ export default function VoiceConsole({
       unregisterGenerationAbort();
       if (activeRequestRef.current === request) activeRequestRef.current = null;
       setRequestAbortable(false);
-      setGeneratingImage(false);
     }
   }, [
     connected,
@@ -946,7 +927,7 @@ export default function VoiceConsole({
                 {voiceStatus === "connecting"
                   ? "Connecting live audio…"
                   : voiceStatus === "processing"
-                    ? generatingImage ? "FRIDAY is generating your image" : "FRIDAY is working on it"
+                    ? "FRIDAY is working on it"
                     : voiceStatus === "error"
                       ? "FRIDAY is ready for text messages"
                       : "Type a message or start live audio"}
@@ -1008,13 +989,6 @@ export default function VoiceConsole({
                   {message.role === "assistant" ? (
                     <>
                       <FormattedResponse content={message.content} />
-                      {message.image && (
-                        <GeneratedImageOutput
-                          src={message.image}
-                          alt={message.imagePrompt || "Image generated from your prompt"}
-                          filename={message.filename}
-                        />
-                      )}
                       {message.link && (
                         <a
                           className="console-navigation-link"
@@ -1025,12 +999,6 @@ export default function VoiceConsole({
                           {message.link.label}
                         </a>
                       )}
-                      {message.filename && (
-                        <p className="generated-image-location">
-                          Saved as {message.filename}
-                          {message.storagePath && ` — ${message.storagePath}`}
-                        </p>
-                      )}
                     </>
                   ) : <p>{message.content}</p>}
                 </div>
@@ -1038,7 +1006,7 @@ export default function VoiceConsole({
               {voiceStatus === "processing" && (
                 <div className="console-message assistant console-thinking">
                   <div className="console-message-header"><span>FRIDAY</span></div>
-                  <p>{generatingImage ? "Generating image…" : "Thinking…"}</p>
+                  <p>Thinking…</p>
                 </div>
               )}
             </div>
@@ -1132,7 +1100,7 @@ export default function VoiceConsole({
       </form>
       {!geminiConfigured && connected && (
         <p className="voice-setup-note">
-          Add a Gemini API key to enable chat, file analysis, and Image Studio.
+          Add a Gemini API key to enable chat and file analysis.
         </p>
       )}
     </section>

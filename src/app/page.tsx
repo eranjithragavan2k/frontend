@@ -7,19 +7,18 @@ import AuthPanel from "@/components/auth/AuthPanel";
 import ChatPanel from "@/components/chat/ChatPanel";
 import FileUploadPanel from "@/components/features/FileUploadPanel";
 import HistoryPanel from "@/components/features/HistoryPanel";
-import ImageGenerationPanel from "@/components/features/ImageGenerationPanel";
 import RemindersPanel from "@/components/features/RemindersPanel";
+import SmartShoppingPanel from "@/components/features/SmartShoppingPanel";
 import SettingsPanel from "@/components/features/SettingsPanel";
 import SystemMonitorPanel from "@/components/features/SystemMonitorPanel";
 import WebsiteAnalyzerPanel from "@/components/features/WebsiteAnalyzerPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, generateImage, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
+import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
 import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
-import { getImageGenerationPrompt } from "@/lib/imageGeneration";
 import { resolveWebsiteUrl } from "@/lib/websiteNavigation";
 import { isConversationIdle } from "@/lib/conversation";
 import usePersistentDraft from "@/hooks/usePersistentDraft";
@@ -62,7 +61,6 @@ export default function Home() {
   const [backendStatus, setBackendStatus] = useState<"online" | "offline" | "checking">("checking");
   const [historyDatabaseConnected, setHistoryDatabaseConnected] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
-  const [geminiImageConfigured, setGeminiImageConfigured] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [draft, setDraft] = usePersistentDraft(
@@ -180,9 +178,6 @@ export default function Home() {
           setBackendStatus(health.status === "online" ? "online" : "offline");
           setHistoryDatabaseConnected(health.chat_history_database === "connected");
           setGeminiConfigured(health.gemini === "configured");
-          setGeminiImageConfigured(
-            (health.gemini_image ?? health.gemini) === "configured"
-          );
           setBackendError("");
         }
       } catch (error) {
@@ -190,7 +185,6 @@ export default function Home() {
           setBackendStatus("offline");
           setHistoryDatabaseConnected(false);
           setGeminiConfigured(false);
-          setGeminiImageConfigured(false);
           setBackendError(
             error instanceof Error
               ? error.message
@@ -266,30 +260,12 @@ export default function Home() {
             ...(!tab ? { navigation_url: websiteUrl } : {}),
           };
         } else {
-          const imagePrompt = getImageGenerationPrompt(message);
-          if (imagePrompt !== null) {
-            if (!imagePrompt) {
-              throw new Error("Add a description of the image you want FRIDAY to generate.");
-            }
-            const image = await generateImage(imagePrompt, signal);
-            result = {
-              reply: `Image generated from: ${image.prompt}`,
-              model: "Gemini Image Generation",
-              interaction_id: interactionId ?? "",
-              history_saved: image.history_saved,
-              image: image.image,
-              image_prompt: image.prompt,
-              filename: image.filename,
-              storage_path: image.storage_path,
-            };
-          } else {
-            result = await sendChatMessage(
-              message,
-              interactionId,
-              systemPrompt,
-              signal,
-            );
-          }
+          result = await sendChatMessage(
+            message,
+            interactionId,
+            systemPrompt,
+            signal,
+          );
         }
       }
 
@@ -377,8 +353,8 @@ export default function Home() {
         return <div className="content-narrow"><ChatPanel key={conversationEpoch} connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} onNewThread={startNewThread} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
       case "history":
         return <HistoryPanel />;
-      case "image":
-        return <ImageGenerationPanel connected={backendStatus === "online"} geminiConfigured={geminiImageConfigured} />;
+      case "shopping":
+        return <SmartShoppingPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":
