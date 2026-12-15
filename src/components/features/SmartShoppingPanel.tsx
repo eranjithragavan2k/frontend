@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import Image from "next/image";
 
 import Icon from "@/components/ui/Icon";
 import {
@@ -9,22 +10,26 @@ import {
   searchShoppingProducts,
   type ShoppingCompareResponse,
   type ShoppingProduct,
+  type ShoppingSearchResponse,
   type ShoppingSource,
 } from "@/lib/api";
 
 interface Props {
   connected: boolean;
   geminiConfigured: boolean;
+  voiceAssistedMode: boolean;
+  onSendProductLink: (url: string) => void;
 }
 
 export default function SmartShoppingPanel({
   connected,
   geminiConfigured,
+  voiceAssistedMode,
+  onSendProductLink,
 }: Props) {
   const [query, setQuery] = useState("");
   const [searchedQuery, setSearchedQuery] = useState("");
-  const [products, setProducts] = useState<ShoppingProduct[]>([]);
-  const [sources, setSources] = useState<ShoppingSource[]>([]);
+  const [searchResult, setSearchResult] = useState<ShoppingSearchResponse | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [comparison, setComparison] = useState<ShoppingCompareResponse | null>(null);
   const [searching, setSearching] = useState(false);
@@ -49,16 +54,14 @@ export default function SmartShoppingPanel({
     searchController.current = controller;
     setSearching(true);
     setError("");
-    setProducts([]);
-    setSources([]);
+    setSearchResult(null);
     setSelectedId("");
     setComparison(null);
     setSearchedQuery(searchTerm);
 
     try {
       const result = await searchShoppingProducts(searchTerm, controller.signal);
-      setProducts(result.products);
-      setSources(result.sources);
+      setSearchResult(result);
     } catch (searchError) {
       if (!controller.signal.aborted) {
         setError(searchError instanceof Error ? searchError.message : "Could not search products.");
@@ -76,6 +79,11 @@ export default function SmartShoppingPanel({
     setComparison(null);
     setError("");
     compareController.current?.abort();
+
+    if (voiceAssistedMode) {
+      window.location.assign(product.link);
+      return;
+    }
 
     if (!geminiConfigured) return;
 
@@ -101,14 +109,19 @@ export default function SmartShoppingPanel({
     }
   };
 
+  const products: ShoppingProduct[] = searchResult?.products ?? [];
+  const sources: ShoppingSource[] = searchResult?.sources ?? [];
   const selectedProduct = products.find((product) => product.id === selectedId);
+  const bestMatchProduct = products.find(
+    (product) => product.id === searchResult?.best_match_id,
+  );
 
   return (
     <section className="feature-page">
       <div className="feature-eyebrow">LIVE PRODUCT SEARCH</div>
       <h1>Smart Shopping</h1>
       <p className="feature-intro">
-        Ask Gemini to search the web for product listings, cited sources, and available image sources.
+        Search Google-grounded product listings, compare prices across retailers, and let Gemini select the closest match.
       </p>
 
       <form className="shopping-search-form" onSubmit={(event) => void submitSearch(event)}>
@@ -129,7 +142,7 @@ export default function SmartShoppingPanel({
             disabled={!connected || !geminiConfigured || query.trim().length < 2 || searching || comparing}
           >
             <Icon name="search" size={15} />
-            {searching ? "Searching…" : "Search with Gemini"}
+            {searching ? "Searching…" : "Search products"}
           </button>
         </div>
       </form>
@@ -143,16 +156,62 @@ export default function SmartShoppingPanel({
       {error && <p className="feature-error" role="alert">{error}</p>}
 
       {searching && <div className="empty-state">Searching live product listings…</div>}
-      {!searching && products.length === 0 && !error && (
+      {!searching && !searchResult && !error && (
         <div className="empty-state">
           <Icon name="shoppingCart" size={19} />
           Enter a product or shopping need to see recommendations.
         </div>
       )}
-      {products.length > 0 && (
+      {searchResult?.category === "educational" && (
+        <article className="shopping-comparison-result educational-result" aria-live="polite">
+          <div className="feature-eyebrow">EDUCATIONAL SEARCH</div>
+          <p>{searchResult.answer}</p>
+          {searchResult.best_image ? (
+            <figure className="educational-image">
+              <Image
+                src={searchResult.best_image.url}
+                alt={searchResult.best_image.alt_text}
+                width={960}
+                height={640}
+                unoptimized
+                referrerPolicy="no-referrer"
+              />
+              <figcaption>
+                <span>Ranked by Gemini using source metadata.</span>
+                <a
+                  href={searchResult.best_image.source_url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Image source
+                </a>
+              </figcaption>
+            </figure>
+          ) : (
+            <p className="shopping-muted">No relevant image source was returned for this question.</p>
+          )}
+        </article>
+      )}
+      {searchResult?.category === "general" && (
+        <article className="shopping-comparison-result" aria-live="polite">
+          <div className="feature-eyebrow">GROUNDED WEB ANSWER</div>
+          <p>{searchResult.answer}</p>
+        </article>
+      )}
+      {searchResult?.category === "shopping" && bestMatchProduct && (
+        <article className="shopping-comparison-result shopping-best-match" aria-live="polite">
+          <div className="feature-eyebrow">GEMINI&apos;S BEST PRODUCT MATCH</div>
+          <h2>{bestMatchProduct.name}</h2>
+          <p>{searchResult.best_match_reason ?? "Selected from the grounded product listings."}</p>
+        </article>
+      )}
+      {searchResult?.category === "shopping" && products.length > 0 && (
         <>
           <p className="shopping-data-note">
-            Listings and prices are based on current Google Search sources and may change. Select a row to ask Gemini to compare retailer offers.
+            {voiceAssistedMode
+              ? "Voice-assisted mode is active: selecting a product immediately opens its retailer page."
+              : "Select a product to review its retailer URL and send it to chat. Product listings and prices are based on cited Google Search sources."}{" "}
+            Prices and availability may change.
           </p>
           <div className="shopping-table-scroll">
             <table className="shopping-table">
@@ -175,46 +234,53 @@ export default function SmartShoppingPanel({
                           name="shopping-product"
                           value={product.id}
                           checked={isSelected}
-                          disabled={!geminiConfigured || comparing}
+                          disabled={comparing && !voiceAssistedMode}
                           onChange={() => void selectProduct(product)}
-                          aria-label={`Compare ${product.name}`}
+                          aria-label={
+                            voiceAssistedMode
+                              ? `Open ${product.name} at the retailer`
+                              : `Select ${product.name} and send its link to chat`
+                          }
                         />
                       </td>
                       <td>
                         <a href={product.link} target="_blank" rel="noreferrer">{product.name}</a>
+                        {product.id === searchResult.best_match_id && (
+                          <span className="shopping-product-source">Gemini best match</span>
+                        )}
                         <span className="shopping-product-source">{product.source}</span>
                         {product.image_url && (
-                          <a
-                            className="shopping-product-source"
-                            href={product.image_url}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            Image source
+                          <a href={product.image_url} target="_blank" rel="noreferrer">
+                            <Image
+                              className="shopping-product-image"
+                              src={product.image_url}
+                              alt={`${product.name} product image`}
+                              width={128}
+                              height={96}
+                              unoptimized
+                              referrerPolicy="no-referrer"
+                            />
+                            <span className="shopping-product-source">Cited image source</span>
                           </a>
                         )}
                       </td>
                       <td>{product.price}</td>
                       <td>
-                        {isSelected && comparing ? (
-                          <span className="shopping-muted">Loading retailer offers…</span>
-                        ) : isSelected && comparison ? (
-                          <div className="shopping-offer-list">
-                            {comparison.offers.length === 0
-                              ? "No retailer offers were returned."
-                              : comparison.offers.map((offer, index) => (
-                                <span key={`${offer.site}-${index}`}>
-                                  {offer.link ? (
-                                    <a href={offer.link} target="_blank" rel="noreferrer">{offer.site}</a>
-                                  ) : offer.site}
-                                  {": "}{offer.total ?? offer.price}
-                                </span>
-                              ))}
-                          </div>
-                        ) : geminiConfigured ? (
-                          "Select to compare"
-                        ) : (
-                          <span className="shopping-muted">Offer comparison unavailable</span>
+                        <div className="shopping-offer-list">
+                          {product.offers.map((offer, index) => (
+                            <span key={`${offer.site}-${offer.link}-${index}`}>
+                              {offer.link ? (
+                                <a href={offer.link} target="_blank" rel="noreferrer">{offer.site}</a>
+                              ) : offer.site}
+                              {": "}{offer.total ?? offer.price}
+                              {offer.image_url && (
+                                <> · <a href={offer.image_url} target="_blank" rel="noreferrer">Image</a></>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                        {isSelected && comparing && (
+                          <span className="shopping-product-source">Gemini is checking current retailer offers…</span>
                         )}
                       </td>
                     </tr>
@@ -224,6 +290,29 @@ export default function SmartShoppingPanel({
             </table>
           </div>
         </>
+      )}
+      {searchResult?.category === "shopping" && products.length === 0 && (
+        <div className="empty-state">No cited product listings were found for this query.</div>
+      )}
+
+      {selectedProduct && !voiceAssistedMode && (
+        <div className="shopping-manual-send" aria-live="polite">
+          <div>
+            <span className="shopping-product-source">Selected retailer URL</span>
+            <a href={selectedProduct.link} target="_blank" rel="noreferrer">
+              {selectedProduct.link}
+            </a>
+          </div>
+          <button
+            className="feature-action"
+            type="button"
+            aria-label="Send retailer link to chat"
+            onClick={() => onSendProductLink(selectedProduct.link)}
+          >
+            <Icon name="send" size={15} />
+            Send
+          </button>
+        </div>
       )}
 
       {selectedProduct && comparing && (
@@ -236,6 +325,19 @@ export default function SmartShoppingPanel({
           <div className="feature-eyebrow">GEMINI COMPARISON</div>
           <h2>{comparison.product_name}</h2>
           <p>{comparison.recommendation}</p>
+          {comparison.offers.length > 0 && (
+            <div className="shopping-offer-list">
+              {comparison.offers.map((offer, index) => (
+                <span key={`${offer.site}-${offer.link}-${index}`}>
+                  <a href={offer.link} target="_blank" rel="noreferrer">{offer.site}</a>
+                  {": "}{offer.total ?? offer.price}
+                  {offer.image_url && (
+                    <> · <a href={offer.image_url} target="_blank" rel="noreferrer">Image source</a></>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
           <GroundedSources sources={comparison.sources} />
         </article>
       )}

@@ -183,6 +183,7 @@ export interface ShoppingProduct {
   source: string;
   link: string;
   image_url: string | null;
+  offers: ShoppingOffer[];
 }
 
 export interface ShoppingSource {
@@ -191,17 +192,29 @@ export interface ShoppingSource {
   image_url: string | null;
 }
 
+export interface EducationalImage {
+  url: string;
+  source_url: string;
+  alt_text: string;
+}
+
 export interface ShoppingOffer {
   site: string;
   title: string;
   price: string;
   total: string | null;
   shipping: string | null;
-  link: string | null;
+  link: string;
+  image_url: string | null;
 }
 
 export interface ShoppingSearchResponse {
   query: string;
+  category: "educational" | "shopping" | "general";
+  answer: string | null;
+  best_image: EducationalImage | null;
+  best_match_id: string | null;
+  best_match_reason: string | null;
   products: ShoppingProduct[];
   sources: ShoppingSource[];
 }

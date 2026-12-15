@@ -30,6 +30,7 @@ interface Props {
   onBargeIn: () => void;
   onNewThread: () => void;
   onUserInput: () => void;
+  onVoiceModeChange: (active: boolean) => void;
   onSend: (
     message: string,
     previousInteractionId: string | null,
@@ -121,12 +122,14 @@ export default function VoiceConsole({
   onBargeIn,
   onNewThread,
   onUserInput,
+  onVoiceModeChange,
   onSend,
   onRadioChange,
   onConnectDevice,
 }: Props) {
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("ready");
+  const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [error, setError] = useState("");
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -158,6 +161,11 @@ export default function VoiceConsole({
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
   const messageSequenceRef = useRef(0);
   const hasConversation = messages.length > 0 || voiceStatus === "processing";
+  const voiceModeActive = voiceStatus === "connecting" || voiceSessionActive;
+
+  useEffect(() => {
+    onVoiceModeChange(voiceModeActive);
+  }, [onVoiceModeChange, voiceModeActive]);
 
   const copyMessage = async (message: ConsoleMessage) => {
     try {
@@ -191,6 +199,7 @@ export default function VoiceConsole({
     ]);
     liveSocketRef.current = null;
     pendingSocketRef.current = null;
+    setVoiceSessionActive(false);
     for (const socket of sockets) {
       if (socket && socket.readyState < WebSocket.CLOSING) {
         socket.close(1000, "Audio stopped");
@@ -600,6 +609,7 @@ export default function VoiceConsole({
       muteGainRef.current = audioMuteGain;
       suppressAssistantOutputRef.current = false;
       bargeInFramesRef.current = 0;
+      setVoiceSessionActive(true);
       setVoiceStatus("listening");
     } catch (startError) {
       if (attempt !== startAttemptRef.current) {

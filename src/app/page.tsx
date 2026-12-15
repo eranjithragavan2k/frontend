@@ -70,6 +70,7 @@ export default function Home() {
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
   const [speakReplies, setSpeakReplies] = useState(false);
+  const [voiceAssistedMode, setVoiceAssistedMode] = useState(false);
   const [speechLanguage, setSpeechLanguage] = useState("en-US");
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -313,6 +314,10 @@ export default function Home() {
       setActiveFeature(nextFeature);
     }
   }, [activeFeature]);
+  const sendShoppingLinkToChat = useCallback((url: string) => {
+    setDraft(url);
+    navigateToFeature("chat");
+  }, [navigateToFeature, setDraft]);
   const goBack = useCallback(() => {
     const previousFeature = navigationHistory.at(-1);
     if (!previousFeature) return;
@@ -354,7 +359,7 @@ export default function Home() {
       case "history":
         return <HistoryPanel />;
       case "shopping":
-        return <SmartShoppingPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} />;
+        return <SmartShoppingPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} voiceAssistedMode={voiceAssistedMode} onSendProductLink={sendShoppingLinkToChat} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":
@@ -458,6 +463,7 @@ export default function Home() {
             onSend={handleSend}
             onNewThread={startNewThread}
             onUserInput={markVoiceInput}
+            onVoiceModeChange={setVoiceAssistedMode}
             onRadioChange={handleRadioChange}
             onConnectDevice={handleConnectDevice}
           />
