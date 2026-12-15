@@ -62,6 +62,7 @@ export default function Home() {
   const [backendStatus, setBackendStatus] = useState<"online" | "offline" | "checking">("checking");
   const [historyDatabaseConnected, setHistoryDatabaseConnected] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
+  const [geminiImageConfigured, setGeminiImageConfigured] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [draft, setDraft] = usePersistentDraft(
@@ -179,6 +180,9 @@ export default function Home() {
           setBackendStatus(health.status === "online" ? "online" : "offline");
           setHistoryDatabaseConnected(health.chat_history_database === "connected");
           setGeminiConfigured(health.gemini === "configured");
+          setGeminiImageConfigured(
+            (health.gemini_image ?? health.gemini) === "configured"
+          );
           setBackendError("");
         }
       } catch (error) {
@@ -186,6 +190,7 @@ export default function Home() {
           setBackendStatus("offline");
           setHistoryDatabaseConnected(false);
           setGeminiConfigured(false);
+          setGeminiImageConfigured(false);
           setBackendError(
             error instanceof Error
               ? error.message
@@ -373,7 +378,7 @@ export default function Home() {
       case "history":
         return <HistoryPanel />;
       case "image":
-        return <ImageGenerationPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} />;
+        return <ImageGenerationPanel connected={backendStatus === "online"} geminiConfigured={geminiImageConfigured} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":

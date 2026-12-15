@@ -107,6 +107,7 @@ export interface HealthResponse {
   chat_history_database: "connected" | "disconnected";
   database_type?: string;
   gemini: "configured" | "not_configured";
+  gemini_image?: "configured" | "not_configured";
   timestamp: string;
 }
 
