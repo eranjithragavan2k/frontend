@@ -19,34 +19,6 @@ const configuredBackendUrl = (
   DEFAULT_BACKEND_URL
 ).trim().replace(/\/+$/, "");
 
-function validateBackendUrl(value: string): string {
-  try {
-    const url = new URL(value);
-
-    if (
-      url.protocol !== "http:" &&
-      url.protocol !== "https:"
-    ) {
-      throw new Error("Invalid backend protocol.");
-    }
-
-    if (
-      process.env.NODE_ENV === "production" &&
-      url.protocol !== "https:"
-    ) {
-      throw new Error(
-        "Production backend must use HTTPS."
-      );
-    }
-
-    return url.origin;
-  } catch {
-    throw new Error(
-      `Invalid FRIDAY backend URL: ${value}`
-    );
-  }
-}
-
 export const API_BASE = "/_friday-api";
 
 // ==========================================
@@ -719,7 +691,7 @@ export async function generateImage(
   prompt: string,
   signal?: AbortSignal,
 ): Promise<{ image_data_url: string }> {
-  return apiRequest(
+  const result = await apiRequest<{ image_data_url?: unknown }>(
     "/api/images/generate",
     {
       method: "POST",
@@ -728,6 +700,14 @@ export async function generateImage(
     },
     180_000,
   );
+  const imageDataUrl = result?.image_data_url;
+  if (
+    typeof imageDataUrl !== "string" ||
+    !/^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/]+={0,2}$/i.test(imageDataUrl)
+  ) {
+    throw new Error("The image service returned no usable image. Please try again.");
+  }
+  return { image_data_url: imageDataUrl };
 }
 
 export async function createFileStudy(

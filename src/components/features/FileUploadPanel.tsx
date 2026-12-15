@@ -154,6 +154,8 @@ export default function FileUploadPanel({
     if (!study || grading || Object.keys(answers).length !== study.questions.length) return;
     setGrading(true);
     setStudyError("");
+    setGrades(null);
+    setScore(null);
     try {
       const result = await gradeAssessment(
         study.questions.map((question, index) => ({
@@ -163,6 +165,18 @@ export default function FileUploadPanel({
           response: answers[index] ?? "",
         })),
       );
+      if (
+        !Array.isArray(result.results) ||
+        result.results.length !== study.questions.length ||
+        result.results.some(
+          (item) =>
+            typeof item?.correct !== "boolean" ||
+            typeof item.feedback !== "string" ||
+            !item.feedback.trim(),
+        )
+      ) {
+        throw new Error("The grader returned an incomplete result. Please try again.");
+      }
       setGrades(result.results);
       const percentage = Math.round(
         (result.results.filter((item) => item.correct).length / study.questions.length) * 100,
@@ -236,7 +250,13 @@ export default function FileUploadPanel({
         <>
           <div className="file-selected-preview" aria-live="polite">
             {filePreviewUrl ? (
-              <img src={filePreviewUrl} alt={`Preview of ${selectedFile.name}`} />
+              <Image
+                src={filePreviewUrl}
+                alt={`Preview of ${selectedFile.name}`}
+                width={160}
+                height={120}
+                unoptimized
+              />
             ) : (
               <span className="file-selected-icon"><Icon name="file" size={24} /></span>
             )}

@@ -338,6 +338,9 @@ export default function SmartShoppingPanel({
               ))}
             </div>
           )}
+          {comparison.offers.length === 0 && (
+            <p className="shopping-muted">No cited retailer offers were found for this product.</p>
+          )}
           <GroundedSources sources={comparison.sources} />
         </article>
       )}
