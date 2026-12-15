@@ -24,8 +24,6 @@ interface Props {
   geminiConfigured: boolean;
   draft: string;
   onDraftChange: (value: string) => void;
-  selectedFile: File | null;
-  onFileChange: (file: File | null) => void;
   onNewThread: () => void;
   registerGenerationAbort: (abort: () => void) => () => void;
   onSend: (
@@ -36,49 +34,11 @@ interface Props {
   ) => Promise<ChatResponse>;
 }
 
-async function renderPdfFirstPage(file: File): Promise<string | null> {
-  try {
-    const pdfjsLib = await import("pdfjs-dist");
-    if (
-      typeof window !== "undefined" &&
-      pdfjsLib.GlobalWorkerOptions &&
-      !pdfjsLib.GlobalWorkerOptions.workerSrc
-    ) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-        "pdfjs-dist/build/pdf.worker.min.mjs",
-        import.meta.url,
-      ).toString();
-    }
-
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const loadingTask = pdfjsLib.getDocument({ data: bytes });
-    const pdf = await loadingTask.promise;
-    const page = await pdf.getPage(1);
-    const viewport = page.getViewport({ scale: 1 });
-    const targetWidth = 160;
-    const scale = targetWidth / viewport.width;
-    const scaledViewport = page.getViewport({ scale });
-
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(scaledViewport.width);
-    canvas.height = Math.ceil(scaledViewport.height);
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-
-    await page.render({ canvas, canvasContext: context, viewport: scaledViewport }).promise;
-    return canvas.toDataURL("image/png");
-  } catch {
-    return null;
-  }
-}
-
 export default function ChatPanel({
   connected,
   geminiConfigured,
   draft,
   onDraftChange,
-  selectedFile,
-  onFileChange,
   onNewThread,
   registerGenerationAbort,
   onSend,
@@ -89,57 +49,11 @@ export default function ChatPanel({
   const [generatingImage, setGeneratingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
-  const [filePreview, setFilePreview] = useState<{ file: File; url: string } | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => activeRequestRef.current?.abort(), []);
-
-  useEffect(() => {
-    if (!selectedFile) return;
-
-    let cancelled = false;
-    let objectUrl: string | null = null;
-
-    const buildPreview = async () => {
-      if (selectedFile.type.startsWith("image/")) {
-        objectUrl = URL.createObjectURL(selectedFile);
-        if (!cancelled) {
-          setFilePreview({ file: selectedFile, url: objectUrl });
-        } else {
-          URL.revokeObjectURL(objectUrl);
-        }
-        return;
-      }
-
-      const isPdf =
-        selectedFile.type === "application/pdf" ||
-        selectedFile.name.toLowerCase().endsWith(".pdf");
-
-      if (isPdf) {
-        const thumbnailDataUrl = await renderPdfFirstPage(selectedFile);
-        if (!cancelled && thumbnailDataUrl) {
-          setFilePreview({ file: selectedFile, url: thumbnailDataUrl });
-          return;
-        }
-      }
-
-      if (!cancelled) {
-        setFilePreview(null);
-      }
-    };
-
-    void buildPreview();
-
-    return () => {
-      cancelled = true;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, [selectedFile]);
 
   useEffect(() => {
     const chatScroll = chatScrollRef.current;
@@ -150,15 +64,10 @@ export default function ChatPanel({
     const input = messageInputRef.current;
     if (!input) return;
     const baseHeight = 42;
-    const maxHeight = selectedFile ? baseHeight * 6 : 84;
+    const maxHeight = 84;
     input.style.height = `${baseHeight}px`;
     input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
-  }, [draft, selectedFile]);
-
-  const updateSelectedFile = (file: File | null) => {
-    setFilePreview(null);
-    onFileChange(file);
-  };
+  }, [draft]);
 
   const copyMessage = async (content: string, key: string) => {
     try {
@@ -181,7 +90,7 @@ export default function ChatPanel({
   const submit = async () => {
     const value = draft.trim();
     if (!value || sending) return;
-    const imagePrompt = selectedFile ? null : getImageGenerationPrompt(value);
+    const imagePrompt = getImageGenerationPrompt(value);
     if (imagePrompt !== null && !imagePrompt) {
       setError("Add a description of the image you want FRIDAY to generate.");
       return;
@@ -195,20 +104,14 @@ export default function ChatPanel({
       setError("Gemini API key is missing. Set GEMINI_API_KEY in backend/.env.");
       return;
     }
-    if (selectedFile && selectedFile.size > 10 * 1024 * 1024) {
-      setError("Files must be 10 MB or smaller.");
-      return;
-    }
-
     const userMessage: ChatMessage = {
       role: "user",
-      content: value || `Analyze ${selectedFile?.name ?? "the attached file"}`,
-      ...(selectedFile ? { filename: selectedFile.name } : {}),
+      content: value,
     };
     setMessages((previous) => [...previous, userMessage].slice(-40));
     setError(null);
     setSending(true);
-    if (imagePrompt !== null || selectedFile) setGeneratingImage(imagePrompt !== null);
+    if (imagePrompt !== null) setGeneratingImage(true);
     const request = new AbortController();
     activeRequestRef.current = request;
     const unregisterGenerationAbort = registerGenerationAbort(() => request.abort());
@@ -218,11 +121,9 @@ export default function ChatPanel({
         value,
         interactionId,
         request.signal,
-        selectedFile,
       );
       if (request.signal.aborted) return;
       onDraftChange("");
-      if (selectedFile) updateSelectedFile(null);
       setInteractionId(result.interaction_id);
       const assistantMessage: ChatMessage = {
         role: "assistant",
@@ -431,10 +332,6 @@ export default function ChatPanel({
                 <span className="generation-status">
                   <span className="generation-spinner" /> Generating image…
                 </span>
-              ) : selectedFile ? (
-                <span className="generation-status">
-                  <span className="generation-spinner" /> Analyzing {selectedFile.name}…
-                </span>
               ) : (
                 "FRIDAY is responding…"
               )}
@@ -450,61 +347,9 @@ export default function ChatPanel({
       </div>
 
       <div
-        className={`chat-composer mt-5 pt-4 border-t border-white/10${
-          selectedFile ? " chat-composer-file-attached" : ""
-        }`}
+        className="chat-composer mt-5 pt-4 border-t border-white/10"
       >
-        <input
-          ref={fileInputRef}
-          type="file"
-          className="sr-only"
-          accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.yaml,.yml,.log,.png,.jpg,.jpeg,.gif,.webp"
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0] ?? null;
-            updateSelectedFile(file);
-            event.currentTarget.value = "";
-            setError(null);
-          }}
-        />
-        {selectedFile && (
-          <div className="chat-file-preview flex flex-col items-start gap-1.5" aria-live="polite">
-            {filePreview?.file === selectedFile ? (
-              <img
-                src={filePreview.url}
-                alt={`Preview of ${selectedFile.name}`}
-                className="max-h-28 w-auto rounded object-contain"
-              />
-            ) : (
-              <Icon name="file" size={24} />
-            )}
-            <div className="flex items-center gap-2 max-w-full">
-              <span className="chat-file-name" title={selectedFile.name}>
-                {selectedFile.name}
-              </span>
-              <button
-                type="button"
-                className="chat-file-remove"
-                aria-label={`Remove ${selectedFile.name}`}
-                title="Remove attached file"
-                disabled={sending}
-                onClick={() => updateSelectedFile(null)}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          </div>
-        )}
         <div className="chat-composer-controls">
-          <button
-            type="button"
-            className="chat-attachment-button"
-            aria-label="Attach a file"
-            title="Attach a file"
-            disabled={sending || !connected}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Icon name="upload" size={17} />
-          </button>
           <textarea
             ref={messageInputRef}
             rows={1}
@@ -516,13 +361,9 @@ export default function ChatPanel({
                 void submit();
               }
             }}
-            placeholder={
-              selectedFile
-                ? "Type a prompt about the attached file…"
-                : "Chat, attach a file, or ask for an image…"
-            }
+            placeholder="Chat or ask for an image…"
             disabled={sending || !connected}
-            className={`chat-composer-input${selectedFile ? " chat-composer-input-expanded" : ""}`}
+            className="chat-composer-input"
           />
           <button
             onClick={() => void submit()}

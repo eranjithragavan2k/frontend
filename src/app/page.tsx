@@ -369,7 +369,7 @@ export default function Home() {
         return null;
       case "chat":
         if (!currentUser) return null;
-        return <div className="content-narrow"><ChatPanel key={conversationEpoch} connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} selectedFile={selectedFile} onFileChange={setSelectedFile} onNewThread={startNewThread} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
+        return <div className="content-narrow"><ChatPanel key={conversationEpoch} connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} onNewThread={startNewThread} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
       case "history":
         return <HistoryPanel />;
       case "image":
@@ -472,8 +472,6 @@ export default function Home() {
             conversationEpoch={conversationEpoch}
             draft={draft}
             onDraftChange={setDraft}
-            selectedFile={selectedFile}
-            onFileChange={setSelectedFile}
             registerGenerationAbort={registerGenerationAbort}
             onBargeIn={interruptGeneration}
             onSend={handleSend}

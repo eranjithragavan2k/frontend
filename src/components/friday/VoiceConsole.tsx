@@ -28,8 +28,6 @@ interface Props {
   systemPrompt: string;
   draft: string;
   onDraftChange: (value: string) => void;
-  selectedFile: File | null;
-  onFileChange: (file: File | null) => void;
   registerGenerationAbort: (abort: () => void) => () => void;
   onBargeIn: () => void;
   onNewThread: () => void;
@@ -125,8 +123,6 @@ export default function VoiceConsole({
   systemPrompt,
   draft: command,
   onDraftChange: setCommand,
-  selectedFile,
-  onFileChange,
   registerGenerationAbort,
   onBargeIn,
   onNewThread,
@@ -167,7 +163,6 @@ export default function VoiceConsole({
   const suppressAssistantOutputRef = useRef(false);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageSequenceRef = useRef(0);
   const hasConversation = messages.length > 0 || voiceStatus === "processing";
 
@@ -650,14 +645,10 @@ export default function VoiceConsole({
 
   const runCommand = useCallback(async (
     rawCommand: string,
-    attachment: File | null = null,
     clearDraftOnSuccess = false,
   ) => {
     let message = removeWakeWord(rawCommand);
-    if (attachment && !message) {
-      message = "Summarize this document and list its key points.";
-    }
-    if (!message && !attachment) {
+    if (!message) {
       setVoiceStatus("ready");
       return;
     }
@@ -671,22 +662,16 @@ export default function VoiceConsole({
       return;
     }
 
-    if ((editedMessage || attachment) && !connected) {
+    if (editedMessage && !connected) {
       setError("The FRIDAY backend is offline. Start the backend and try again.");
       setVoiceStatus("error");
       return;
     }
-    if ((editedMessage || attachment) && !geminiConfigured) {
+    if (editedMessage && !geminiConfigured) {
       setError("Add GEMINI_API_KEY to backend/.env before editing this message.");
       setVoiceStatus("error");
       return;
     }
-    if (attachment && attachment.size > 10 * 1024 * 1024) {
-      setError("Files must be 10 MB or smaller.");
-      setVoiceStatus("error");
-      return;
-    }
-
     const userMessageId = editedMessage?.id ?? String(++messageSequenceRef.current);
     const previousInteractionId = editedMessage
       ? editedMessage.previousInteractionId ?? null
@@ -694,7 +679,7 @@ export default function VoiceConsole({
     const userMessage: ConsoleMessage = {
       id: userMessageId,
       role: "user",
-      content: attachment ? `${message}\n\n[Attached: ${attachment.name}]` : message,
+      content: message,
     };
 
     setError("");
@@ -722,7 +707,7 @@ export default function VoiceConsole({
     const radioMatch = message.match(
       /^(?:(?:turn|switch)\s+(?:the\s+)?)?(wifi|wi-fi|wireless|bluetooth)\s+(on|off)$/i,
     );
-    if (!editedMessage && !attachment && radioMatch) {
+    if (!editedMessage && radioMatch) {
       const radio = radioMatch[1].toLowerCase() === "bluetooth" ? "bluetooth" : "wifi";
       const enabled = radioMatch[2].toLowerCase() === "on";
       setVoiceStatus("processing");
@@ -749,7 +734,7 @@ export default function VoiceConsole({
     const connectMatch = message.match(
       /^connect\s+(?:to\s+)?(wifi|wi-fi|wireless|bluetooth)\s+(.+)$/i,
     );
-    if (!editedMessage && !attachment && connectMatch) {
+    if (!editedMessage && connectMatch) {
       const kind = connectMatch[1].toLowerCase() === "bluetooth" ? "bluetooth" : "wifi";
       const deviceName = connectMatch[2].trim().replace(/^["']|["']$/g, "");
       setVoiceStatus("processing");
@@ -780,7 +765,7 @@ export default function VoiceConsole({
       return;
     }
 
-    const imagePrompt = attachment ? null : getImageGenerationPrompt(message);
+    const imagePrompt = getImageGenerationPrompt(message);
     if (imagePrompt !== null && !imagePrompt) {
       setError("Add a description of the image you want FRIDAY to generate.");
       setVoiceStatus("error");
@@ -791,7 +776,7 @@ export default function VoiceConsole({
     if (!editedMessage) {
       setMessages((previous) => previous.map((item) =>
         item.id === userMessageId
-          ? { ...item, editable: !attachment, previousInteractionId }
+          ? { ...item, editable: true, previousInteractionId }
           : item
       ));
     }
@@ -805,13 +790,11 @@ export default function VoiceConsole({
         message,
         previousInteractionId,
         request.signal,
-        attachment,
       );
       if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (activeRequestRef.current === request) activeRequestRef.current = null;
       setInteractionId(result.interaction_id);
       if (clearDraftOnSuccess) setCommand("");
-      if (attachment) onFileChange(null);
       const assistantMessage: ConsoleMessage = {
         id: String(++messageSequenceRef.current),
         role: "assistant",
@@ -857,7 +840,6 @@ export default function VoiceConsole({
     editingMessageId,
     interactionId,
     messages,
-    onFileChange,
     onRadioChange,
     onConnectDevice,
     onSend,
@@ -897,12 +879,12 @@ export default function VoiceConsole({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
-      (!command.trim() && !selectedFile) ||
+      !command.trim() ||
       voiceStatus === "processing" ||
       voiceStatus === "connecting" ||
       voiceStatus === "listening"
     ) return;
-    void runCommand(command, selectedFile, true);
+    void runCommand(command, true);
   };
 
   const startNewChat = () => {
@@ -1056,7 +1038,7 @@ export default function VoiceConsole({
               {voiceStatus === "processing" && (
                 <div className="console-message assistant console-thinking">
                   <div className="console-message-header"><span>FRIDAY</span></div>
-                  <p>{generatingImage ? "Generating image…" : selectedFile ? `Analyzing ${selectedFile.name}…` : "Thinking…"}</p>
+                  <p>{generatingImage ? "Generating image…" : "Thinking…"}</p>
                 </div>
               )}
             </div>
@@ -1071,27 +1053,6 @@ export default function VoiceConsole({
       )}
 
       <form className="command-form" onSubmit={submit}>
-        <input
-          ref={fileInputRef}
-          type="file"
-          className="sr-only"
-          accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.yaml,.yml,.log,.png,.jpg,.jpeg,.gif,.webp"
-          onChange={(event) => {
-            onFileChange(event.currentTarget.files?.[0] ?? null);
-            event.currentTarget.value = "";
-            setError("");
-          }}
-        />
-        <button
-          type="button"
-          className="command-attach"
-          aria-label="Attach a file"
-          title={selectedFile?.name ?? "Attach a file"}
-          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening"}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Icon name="upload" size={17} />
-        </button>
         <Icon name="message" size={18} className="command-form-icon" />
         <textarea
           ref={commandInputRef}
@@ -1109,14 +1070,6 @@ export default function VoiceConsole({
           className="command-textarea"
           disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening"}
         />
-        {selectedFile && (
-          <span className="command-file-name" title={selectedFile.name}>
-            {selectedFile.name}
-            <button type="button" aria-label="Remove attached file" onClick={() => onFileChange(null)}>
-              <Icon name="close" size={12} />
-            </button>
-          </span>
-        )}
         {editingMessageId && (
           <button
             type="button"
@@ -1158,11 +1111,11 @@ export default function VoiceConsole({
         <button
           type="submit"
           className="command-send"
-          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening" || (!command.trim() && !selectedFile)}
+          disabled={voiceStatus === "processing" || voiceStatus === "connecting" || voiceStatus === "listening" || !command.trim()}
           aria-label={editingMessageId ? "Regenerate edited message" : "Send message"}
           title={editingMessageId ? "Regenerate edited message" : "Send message"}
         >
-          {selectedFile ? "Send" : <Icon name="send" size={17} />}
+          <Icon name="send" size={17} />
         </button>
         {hasConversation && (
           <button
