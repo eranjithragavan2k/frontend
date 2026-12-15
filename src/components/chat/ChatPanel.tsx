@@ -80,7 +80,7 @@ export default function ChatPanel({
   useEffect(() => {
     const input = messageInputRef.current;
     if (!input) return;
-    const maxHeight = selectedFile ? 168 : 84;
+    const maxHeight = selectedFile ? 252 : 84;
     input.style.height = "42px";
     input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
   }, [draft, selectedFile]);
