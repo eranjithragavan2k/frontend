@@ -400,6 +400,8 @@ export default function Home() {
     );
   }
 
+  const currentUserEmail = currentUser?.email ?? "";
+
   return (
     <main className="friday-app">
       <header className="topbar">
@@ -422,7 +424,7 @@ export default function Home() {
           <span className="topbar-page-title">{pageHeaderTitle}</span>
         </div>
         <div className="topbar-account">
-          <span className="topbar-account-email" title={currentUser.email}>{currentUser.email}</span>
+          <span className="topbar-account-email" title={currentUserEmail}>{currentUserEmail}</span>
           <button type="button" className="topbar-signout" onClick={() => void handleLogout()}>Sign out</button>
           <time className="topbar-clock">{clock}</time>
         </div>
