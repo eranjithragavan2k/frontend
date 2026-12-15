@@ -34,6 +34,12 @@ export function useFriday() {
       socket.onmessage = (event) => {
         try {
           const parsed = JSON.parse(event.data) as FridayEvent;
+          if (parsed.type === "ping" && socket?.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+              type: "pong",
+              timestamp: new Date().toISOString(),
+            }));
+          }
 
           if (mounted) {
             setEvents((previous) => [...previous, parsed].slice(-50));

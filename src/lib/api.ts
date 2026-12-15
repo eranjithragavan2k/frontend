@@ -850,7 +850,18 @@ export function connectFridayWebSocket(
 
   socket.onmessage = (event) => {
     try {
-      onMessage(JSON.parse(event.data));
+      const data = JSON.parse(event.data);
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "type" in data &&
+        data.type === "ping"
+      ) {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "pong", timestamp: new Date().toISOString() }));
+        }
+      }
+      onMessage(data);
     } catch {
       onMessage(event.data);
     }

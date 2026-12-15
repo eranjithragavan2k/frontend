@@ -486,7 +486,6 @@ export default function Home() {
             <nav className="quick-actions" aria-label="Quick actions">
               {([
                 ["website", "globe", "Website Analyzer"],
-                ["files", "upload", "File Upload"],
               ] as const).map(([id, icon, label]) => (
                 <button key={id} type="button" className="quick-action" onClick={() => navigateToFeature(id)}>
                   <Icon name={icon} size={22} />

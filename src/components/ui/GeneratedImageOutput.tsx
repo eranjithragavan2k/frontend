@@ -10,12 +10,25 @@ export default function GeneratedImageOutput({ src, alt, filename }: Props) {
   const downloadName = filename || "friday-generated-image.png";
 
   const download = async () => {
-    const link = document.createElement("a");
-    link.href = src;
-    link.download = downloadName;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    try {
+      const response = await fetch(src);
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = downloadName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      const link = document.createElement("a");
+      link.href = src;
+      link.download = downloadName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
   };
 
   const share = async () => {
