@@ -53,12 +53,24 @@ export default function ChatPanel({
   const [generatingImage, setGeneratingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
+  const [filePreview, setFilePreview] = useState<{ file: File; url: string } | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => activeRequestRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (!selectedFile?.type.startsWith("image/")) {
+      setFilePreview(null);
+      return;
+    }
+
+    const url = URL.createObjectURL(selectedFile);
+    setFilePreview({ file: selectedFile, url });
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFile]);
 
   useEffect(() => {
     const chatScroll = chatScrollRef.current;
@@ -68,9 +80,10 @@ export default function ChatPanel({
   useEffect(() => {
     const input = messageInputRef.current;
     if (!input) return;
+    const maxHeight = selectedFile ? 168 : 84;
     input.style.height = "42px";
-    input.style.height = `${Math.min(input.scrollHeight, 84)}px`;
-  }, [draft]);
+    input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
+  }, [draft, selectedFile]);
 
   const copyMessage = async (content: string, key: string) => {
     try {
@@ -92,7 +105,7 @@ export default function ChatPanel({
 
   const submit = async () => {
     const value = draft.trim();
-    if ((!value && !selectedFile) || sending) return;
+    if (!value || sending) return;
     const imagePrompt = selectedFile ? null : getImageGenerationPrompt(value);
     if (imagePrompt !== null && !imagePrompt) {
       setError("Add a description of the image you want FRIDAY to generate.");
@@ -370,42 +383,66 @@ export default function ChatPanel({
             const file = event.currentTarget.files?.[0] ?? null;
             onFileChange(file);
             event.currentTarget.value = "";
-            setError("");
+            setError(null);
           }}
         />
-        <button
-          type="button"
-          className="chat-attachment-button"
-          aria-label="Attach a file"
-          title="Attach a file"
-          disabled={sending || !connected}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Icon name="upload" size={17} />
-        </button>
-        <textarea
-          ref={messageInputRef}
-          rows={1}
-          value={draft}
-          onChange={(event) => onDraftChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              void submit();
-            }
-          }}
-          placeholder={selectedFile ? `Ask about ${selectedFile.name}…` : "Chat, attach a file, or ask for an image…"}
-          disabled={sending || !connected}
-          className="chat-composer-input"
-        />
-        <button
-          onClick={() => void submit()}
-          disabled={sending || (!draft.trim() && !selectedFile) || !connected}
-          className="primary-button disabled:opacity-40"
-          aria-label="Send message"
-        >
-          {selectedFile ? "Send" : <Icon name="send" size={17} />}
-        </button>
+        {selectedFile && (
+          <div className="chat-file-preview" aria-live="polite">
+            {filePreview?.file === selectedFile ? (
+              <img src={filePreview.url} alt={`Preview of ${selectedFile.name}`} />
+            ) : (
+              <Icon name="file" size={24} />
+            )}
+            <span className="chat-file-name" title={selectedFile.name}>
+              {selectedFile.name}
+            </span>
+            <button
+              type="button"
+              className="chat-file-remove"
+              aria-label={`Remove ${selectedFile.name}`}
+              title="Remove attached file"
+              disabled={sending}
+              onClick={() => onFileChange(null)}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        )}
+        <div className="chat-composer-controls">
+          <button
+            type="button"
+            className="chat-attachment-button"
+            aria-label="Attach a file"
+            title="Attach a file"
+            disabled={sending || !connected}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Icon name="upload" size={17} />
+          </button>
+          <textarea
+            ref={messageInputRef}
+            rows={1}
+            value={draft}
+            onChange={(event) => onDraftChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void submit();
+              }
+            }}
+            placeholder={selectedFile ? "Type a prompt about the attached file…" : "Chat, attach a file, or ask for an image…"}
+            disabled={sending || !connected}
+            className={`chat-composer-input${selectedFile ? " chat-composer-input-expanded" : ""}`}
+          />
+          <button
+            onClick={() => void submit()}
+            disabled={sending || !draft.trim() || !connected}
+            className="primary-button disabled:opacity-40"
+            aria-label="Send message"
+          >
+            <Icon name="send" size={17} />
+          </button>
+        </div>
       </div>
     </section>
   );
