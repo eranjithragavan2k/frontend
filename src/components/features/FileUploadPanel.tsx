@@ -12,8 +12,6 @@ const DEFAULT_SUMMARIZATION_PROMPT =
 interface Props {
   connected: boolean;
   geminiConfigured: boolean;
-  draft: string;
-  onDraftChange: (value: string) => void;
   selectedFile: File | null;
   onFileChange: (file: File | null) => void;
   onSend: (
@@ -27,12 +25,11 @@ interface Props {
 export default function FileUploadPanel({
   connected,
   geminiConfigured,
-  draft,
-  onDraftChange,
   selectedFile,
   onFileChange,
   onSend,
 }: Props) {
+  const [analysisPrompt, setAnalysisPrompt] = useState(DEFAULT_SUMMARIZATION_PROMPT);
   const [response, setResponse] = useState<ChatResponse | null>(null);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -61,15 +58,11 @@ export default function FileUploadPanel({
     setResponse(null);
     setError("");
 
-    if (file && !draft.trim()) {
-      onDraftChange(DEFAULT_SUMMARIZATION_PROMPT);
-    } else if (!file && draft === DEFAULT_SUMMARIZATION_PROMPT) {
-      onDraftChange("");
-    }
+    if (!file) setAnalysisPrompt(DEFAULT_SUMMARIZATION_PROMPT);
   };
 
   const submit = async () => {
-    if (!selectedFile || !draft.trim() || sending) return;
+    if (!selectedFile || !analysisPrompt.trim() || sending) return;
     if (selectedFile.size > 10 * 1024 * 1024) {
       setError("Files must be 10 MB or smaller.");
       return;
@@ -79,7 +72,7 @@ export default function FileUploadPanel({
     setError("");
     setResponse(null);
     try {
-      const result = await onSend(draft.trim(), null, undefined, selectedFile);
+      const result = await onSend(analysisPrompt.trim(), null, undefined, selectedFile);
       setResponse(result);
       onFileChange(null);
       if (filePreviewUrlRef.current) {
@@ -87,7 +80,7 @@ export default function FileUploadPanel({
       }
       filePreviewUrlRef.current = null;
       setFilePreviewUrl(null);
-      onDraftChange("");
+      setAnalysisPrompt(DEFAULT_SUMMARIZATION_PROMPT);
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "Could not analyze this file.");
     } finally {
@@ -144,8 +137,8 @@ export default function FileUploadPanel({
           </div>
           <div className="file-analysis-controls">
             <textarea
-              value={draft}
-              onChange={(event) => onDraftChange(event.target.value)}
+              value={analysisPrompt}
+              onChange={(event) => setAnalysisPrompt(event.target.value)}
               rows={3}
               placeholder="Summarize this document, create MCQs, make a mind map, or ask a question…"
               disabled={sending}
@@ -162,7 +155,7 @@ export default function FileUploadPanel({
               <button
                 type="button"
                 className="primary-button px-4 py-2 text-sm disabled:opacity-40"
-                disabled={!connected || !geminiConfigured || sending || !draft.trim()}
+                disabled={!connected || !geminiConfigured || sending || !analysisPrompt.trim()}
                 onClick={() => void submit()}
               >
                 {sending ? "Analyzing…" : "Send"}

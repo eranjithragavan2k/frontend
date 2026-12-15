@@ -377,7 +377,7 @@ export default function Home() {
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":
-        return <FileUploadPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} selectedFile={selectedFile} onFileChange={setSelectedFile} onSend={handleSend} />;
+        return <FileUploadPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} selectedFile={selectedFile} onFileChange={setSelectedFile} onSend={handleSend} />;
       case "reminders":
         return <RemindersPanel />;
       case "system":
