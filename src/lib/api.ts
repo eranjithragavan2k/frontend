@@ -235,6 +235,15 @@ async function getErrorMessage(
   const body = await response.text();
 
   if (!body) {
+    if (response.status === 502) {
+      return "Image generation is temporarily unavailable. The backend did not respond successfully. Please try again later.";
+    }
+    if (response.status === 503) {
+      return "Image generation is unavailable because Gemini or the backend is temporarily unavailable.";
+    }
+    if (response.status === 504) {
+      return "Image generation timed out. Please try again.";
+    }
     return (
       `API request failed: ${response.status} ` +
       response.statusText
@@ -257,7 +266,19 @@ async function getErrorMessage(
 
     return body;
   } catch {
-    return body;
+    const trimmed = body.trim();
+    if (/^<!doctype html|^<html/i.test(trimmed)) {
+      if (response.status === 502) {
+        return "The backend returned Bad Gateway. It may be starting or temporarily unavailable. Please try again.";
+      }
+      if (response.status === 503) {
+        return "The backend service is temporarily unavailable. Please try again.";
+      }
+      if (response.status === 504) {
+        return "The backend timed out before image generation completed.";
+      }
+    }
+    return trimmed || `API request failed: ${response.status} ${response.statusText}`;
   }
 }
 
