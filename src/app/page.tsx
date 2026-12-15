@@ -6,6 +6,7 @@ import Image from "next/image";
 import AuthPanel from "@/components/auth/AuthPanel";
 import ChatPanel from "@/components/chat/ChatPanel";
 import FileUploadPanel from "@/components/features/FileUploadPanel";
+import ImageGenerationPanel from "@/components/features/ImageGenerationPanel";
 import HistoryPanel from "@/components/features/HistoryPanel";
 import RemindersPanel from "@/components/features/RemindersPanel";
 import SmartShoppingPanel from "@/components/features/SmartShoppingPanel";
@@ -15,7 +16,7 @@ import WebsiteAnalyzerPanel from "@/components/features/WebsiteAnalyzerPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
+import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, extractImagePrompt, generateImage, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
 import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
@@ -227,7 +228,20 @@ export default function Home() {
         : session.interactionId ?? previousInteractionId;
 
       let result: ChatResponse;
-      if (file) {
+      const imagePrompt = extractImagePrompt(message);
+      if (imagePrompt !== null) {
+        if (!imagePrompt) {
+          throw new Error("Add a description after “create a new image.”");
+        }
+        const generated = await generateImage(imagePrompt, signal);
+        result = {
+          reply: "Image generated.",
+          model: "Gemini Image Generation",
+          interaction_id: interactionId ?? "",
+          history_saved: true,
+          image_data_url: generated.image_data_url,
+        };
+      } else if (file) {
         result = await analyzeFile(
           file,
           message,
@@ -364,6 +378,8 @@ export default function Home() {
         return <WebsiteAnalyzerPanel />;
       case "files":
         return <FileUploadPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} selectedFile={selectedFile} onFileChange={setSelectedFile} onSend={handleSend} />;
+      case "images":
+        return <ImageGenerationPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} />;
       case "reminders":
         return <RemindersPanel />;
       case "system":

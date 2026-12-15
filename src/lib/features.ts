@@ -7,6 +7,7 @@ export const features = [
   { id: "shopping", label: "Smart Shopping", icon: "shoppingCart", section: "TOOLS" },
   { id: "website", label: "Website Analyzer", icon: "globe", section: "TOOLS" },
   { id: "files", label: "File Upload", icon: "upload", section: "TOOLS" },
+  { id: "images", label: "Image Generation", icon: "image", section: "TOOLS" },
   { id: "reminders", label: "Reminders", icon: "clock", section: "TOOLS" },
   { id: "system", label: "System Monitor", icon: "monitor", section: "SYSTEM" },
   { id: "settings", label: "Settings", icon: "settings", section: "SYSTEM" },

@@ -122,6 +122,42 @@ export interface ChatResponse {
   history_saved?: boolean;
   new_thread?: boolean;
   navigation_url?: string;
+  image_data_url?: string;
+}
+
+export type StudyQuestionType = "mcq" | "short_text" | "long_text";
+
+export interface StudyQuestion {
+  type: StudyQuestionType;
+  question: string;
+  options: string[];
+  correct_answer: string;
+  explanation: string;
+}
+
+export interface StudyMediaImage {
+  url: string;
+  source_url: string;
+  alt_text: string;
+}
+
+export interface FileStudyResponse {
+  filename: string;
+  key_topics: string[];
+  questions: StudyQuestion[];
+  youtube_videos: Array<{ url: string; title: string }>;
+  images: StudyMediaImage[];
+  depth: string;
+}
+
+export interface AssessmentGrade {
+  correct: boolean;
+  feedback: string;
+}
+
+export function extractImagePrompt(message: string): string | null {
+  const match = message.match(/\bcreate a new image\b([\s\S]*)/i);
+  return match?.[1].trim().replace(/^[\s:,-]+/, "").trim() ?? null;
 }
 
 export interface RadioStatus {
@@ -676,6 +712,62 @@ export async function analyzeFile(
       signal,
     },
     180_000,
+  );
+}
+
+export async function generateImage(
+  prompt: string,
+  signal?: AbortSignal,
+): Promise<{ image_data_url: string }> {
+  return apiRequest(
+    "/api/images/generate",
+    {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
+      signal,
+    },
+    180_000,
+  );
+}
+
+export async function createFileStudy(
+  file: File,
+  minimum: number,
+  maximum: number,
+  questionTypes: StudyQuestionType[],
+  depth: string,
+  signal?: AbortSignal,
+): Promise<FileStudyResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("minimum", String(minimum));
+  form.append("maximum", String(maximum));
+  form.append("question_types", questionTypes.join(","));
+  form.append("depth", depth);
+  return apiRequest(
+    "/api/files/study",
+    { method: "POST", body: form, signal },
+    180_000,
+  );
+}
+
+export async function gradeAssessment(
+  submissions: Array<{
+    question: string;
+    type: StudyQuestionType;
+    expected_answer: string;
+    response: string;
+  }>,
+  signal?: AbortSignal,
+): Promise<{ results: AssessmentGrade[] }> {
+  return apiRequest(
+    "/api/files/grade",
+    {
+      method: "POST",
+      body: JSON.stringify({ submissions }),
+      signal,
+    },
+    60_000,
   );
 }
 
