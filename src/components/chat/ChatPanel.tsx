@@ -36,6 +36,42 @@ interface Props {
   ) => Promise<ChatResponse>;
 }
 
+async function renderPdfFirstPage(file: File): Promise<string | null> {
+  try {
+    const pdfjsLib = await import("pdfjs-dist");
+    if (
+      typeof window !== "undefined" &&
+      pdfjsLib.GlobalWorkerOptions &&
+      !pdfjsLib.GlobalWorkerOptions.workerSrc
+    ) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+        "pdfjs-dist/build/pdf.worker.min.mjs",
+        import.meta.url,
+      ).toString();
+    }
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const loadingTask = pdfjsLib.getDocument({ data: bytes });
+    const pdf = await loadingTask.promise;
+    const page = await pdf.getPage(1);
+    const viewport = page.getViewport({ scale: 1 });
+    const targetWidth = 160;
+    const scale = targetWidth / viewport.width;
+    const scaledViewport = page.getViewport({ scale });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(scaledViewport.width);
+    canvas.height = Math.ceil(scaledViewport.height);
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+
+    await page.render({ canvas, canvasContext: context, viewport: scaledViewport }).promise;
+    return canvas.toDataURL("image/png");
+  } catch {
+    return null;
+  }
+}
+
 export default function ChatPanel({
   connected,
   geminiConfigured,
@@ -62,14 +98,47 @@ export default function ChatPanel({
   useEffect(() => () => activeRequestRef.current?.abort(), []);
 
   useEffect(() => {
-    if (!selectedFile?.type.startsWith("image/")) {
-      setFilePreview(null);
-      return;
-    }
+    if (!selectedFile) return;
 
-    const url = URL.createObjectURL(selectedFile);
-    setFilePreview({ file: selectedFile, url });
-    return () => URL.revokeObjectURL(url);
+    let cancelled = false;
+    let objectUrl: string | null = null;
+
+    const buildPreview = async () => {
+      if (selectedFile.type.startsWith("image/")) {
+        objectUrl = URL.createObjectURL(selectedFile);
+        if (!cancelled) {
+          setFilePreview({ file: selectedFile, url: objectUrl });
+        } else {
+          URL.revokeObjectURL(objectUrl);
+        }
+        return;
+      }
+
+      const isPdf =
+        selectedFile.type === "application/pdf" ||
+        selectedFile.name.toLowerCase().endsWith(".pdf");
+
+      if (isPdf) {
+        const thumbnailDataUrl = await renderPdfFirstPage(selectedFile);
+        if (!cancelled && thumbnailDataUrl) {
+          setFilePreview({ file: selectedFile, url: thumbnailDataUrl });
+          return;
+        }
+      }
+
+      if (!cancelled) {
+        setFilePreview(null);
+      }
+    };
+
+    void buildPreview();
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
   }, [selectedFile]);
 
   useEffect(() => {
@@ -80,10 +149,16 @@ export default function ChatPanel({
   useEffect(() => {
     const input = messageInputRef.current;
     if (!input) return;
-    const maxHeight = selectedFile ? 252 : 84;
-    input.style.height = "42px";
+    const baseHeight = 42;
+    const maxHeight = selectedFile ? baseHeight * 6 : 84;
+    input.style.height = `${baseHeight}px`;
     input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
   }, [draft, selectedFile]);
+
+  const updateSelectedFile = (file: File | null) => {
+    setFilePreview(null);
+    onFileChange(file);
+  };
 
   const copyMessage = async (content: string, key: string) => {
     try {
@@ -93,7 +168,7 @@ export default function ChatPanel({
       await navigator.clipboard.writeText(content);
       setCopiedMessageKey(key);
       setError(null);
-      window.setTimeout(() => setCopiedMessageKey((current) => current === key ? null : current), 1_500);
+      window.setTimeout(() => setCopiedMessageKey((current) => (current === key ? null : current)), 1_500);
     } catch (copyError) {
       setError(
         copyError instanceof Error
@@ -130,10 +205,7 @@ export default function ChatPanel({
       content: value || `Analyze ${selectedFile?.name ?? "the attached file"}`,
       ...(selectedFile ? { filename: selectedFile.name } : {}),
     };
-    setMessages((previous) => [
-      ...previous,
-      userMessage,
-    ].slice(-40));
+    setMessages((previous) => [...previous, userMessage].slice(-40));
     setError(null);
     setSending(true);
     if (imagePrompt !== null || selectedFile) setGeneratingImage(imagePrompt !== null);
@@ -150,7 +222,7 @@ export default function ChatPanel({
       );
       if (request.signal.aborted) return;
       onDraftChange("");
-      if (selectedFile) onFileChange(null);
+      if (selectedFile) updateSelectedFile(null);
       setInteractionId(result.interaction_id);
       const assistantMessage: ChatMessage = {
         role: "assistant",
@@ -169,11 +241,11 @@ export default function ChatPanel({
           : {}),
         typing: result.reply.length > 0,
       };
-      setMessages((previous) => (
+      setMessages((previous) =>
         result.new_thread
           ? [userMessage, assistantMessage]
-          : [...previous, assistantMessage].slice(-40)
-      ));
+          : [...previous, assistantMessage].slice(-40),
+      );
       let cursor = 0;
       const step = Math.max(2, Math.ceil(result.reply.length / 180));
       await new Promise<void>((resolve) => {
@@ -184,9 +256,9 @@ export default function ChatPanel({
           window.clearInterval(timer);
           request.signal.removeEventListener("abort", handleAbort);
           if (interrupted) {
-            setMessages((previous) => previous.map((item) =>
-              item.typing ? { ...item, typing: false } : item
-            ));
+            setMessages((previous) =>
+              previous.map((item) => (item.typing ? { ...item, typing: false } : item)),
+            );
           }
           resolve();
         };
@@ -194,11 +266,13 @@ export default function ChatPanel({
         const timer = window.setInterval(() => {
           cursor = Math.min(cursor + step, result.reply.length);
           setMessages((previous) =>
-            previous.map((item) =>
-              item.typing
-                ? { ...item, content: result.reply.slice(0, cursor), typing: cursor < result.reply.length }
-                : item
-            ).slice(-40)
+            previous
+              .map((item) =>
+                item.typing
+                  ? { ...item, content: result.reply.slice(0, cursor), typing: cursor < result.reply.length }
+                  : item,
+              )
+              .slice(-40),
           );
           if (cursor >= result.reply.length) finishTyping(false);
         }, 12);
@@ -212,7 +286,7 @@ export default function ChatPanel({
       setError(
         sendError instanceof Error
           ? sendError.message
-          : "FRIDAY could not send that message."
+          : "FRIDAY could not send that message.",
       );
     } finally {
       unregisterGenerationAbort();
@@ -268,7 +342,7 @@ export default function ChatPanel({
           <div className="text-center py-8 text-slate-500">
             <Icon name="bot" size={28} className="mx-auto mb-3" />
             <p className="text-xs">
-                Add GEMINI_API_KEY to enable text, file analysis, and Image Studio.
+              Add GEMINI_API_KEY to enable text, file analysis, and Image Studio.
             </p>
           </div>
         )}
@@ -282,34 +356,32 @@ export default function ChatPanel({
           </div>
         )}
 
-        {messages.map((item, index) => (
-          (() => {
-            const messageKey = `${item.role}-${index}`;
-            return (
-          <div
-            key={messageKey}
-            className={item.role === "user" ? "flex justify-end gap-2 items-start" : "flex gap-2 items-start"}
-          >
-            {item.role === "assistant" && (
-              <Icon name="bot" size={16} className="accent-text mt-1 shrink-0" />
-            )}
+        {messages.map((item, index) => {
+          const messageKey = `${item.role}-${index}`;
+          return (
             <div
-              className={`${item.role === "assistant" ? "assistant-bubble" : "user-bubble"} chat-bubble`}
+              key={messageKey}
+              className={item.role === "user" ? "flex justify-end gap-2 items-start" : "flex gap-2 items-start"}
             >
-              <div className="chat-message-toolbar">
-                <button
-                  type="button"
-                  className="chat-copy-button"
-                  onClick={() => void copyMessage(item.content, messageKey)}
-                  aria-label={`Copy ${item.role} message`}
-                  title={`Copy ${item.role} message`}
-                >
-                  <Icon name="copy" size={13} />
-                  {copiedMessageKey === messageKey ? "Copied" : "Copy"}
-                </button>
-              </div>
-              {item.role === "assistant"
-                ? (
+              {item.role === "assistant" && (
+                <Icon name="bot" size={16} className="accent-text mt-1 shrink-0" />
+              )}
+              <div
+                className={`${item.role === "assistant" ? "assistant-bubble" : "user-bubble"} chat-bubble`}
+              >
+                <div className="chat-message-toolbar">
+                  <button
+                    type="button"
+                    className="chat-copy-button"
+                    onClick={() => void copyMessage(item.content, messageKey)}
+                    aria-label={`Copy ${item.role} message`}
+                    title={`Copy ${item.role} message`}
+                  >
+                    <Icon name="copy" size={13} />
+                    {copiedMessageKey === messageKey ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                {item.role === "assistant" ? (
                   <>
                     <FormattedResponse content={item.content} />
                     {item.imagePrompt && (
@@ -340,25 +412,29 @@ export default function ChatPanel({
                     )}
                     {item.typing && <span className="typing-cursor" aria-hidden="true" />}
                   </>
-                )
-                : item.content}
+                ) : (
+                  item.content
+                )}
+              </div>
+              {item.role === "user" && (
+                <Icon name="user" size={16} className="text-blue-400 mt-1 shrink-0" />
+              )}
             </div>
-            {item.role === "user" && (
-              <Icon name="user" size={16} className="text-blue-400 mt-1 shrink-0" />
-            )}
-          </div>
-            );
-          })()
-        ))}
+          );
+        })}
 
         {sending && (
           <div className="flex gap-2 items-start">
             <Icon name="bot" size={16} className="accent-text mt-1" />
             <div className="assistant-bubble chat-bubble text-slate-400">
               {generatingImage ? (
-                <span className="generation-status"><span className="generation-spinner" /> Generating image…</span>
+                <span className="generation-status">
+                  <span className="generation-spinner" /> Generating image…
+                </span>
               ) : selectedFile ? (
-                <span className="generation-status"><span className="generation-spinner" /> Analyzing {selectedFile.name}…</span>
+                <span className="generation-status">
+                  <span className="generation-spinner" /> Analyzing {selectedFile.name}…
+                </span>
               ) : (
                 "FRIDAY is responding…"
               )}
@@ -373,7 +449,11 @@ export default function ChatPanel({
         )}
       </div>
 
-      <div className="chat-composer mt-5 pt-4 border-t border-white/10">
+      <div
+        className={`chat-composer mt-5 pt-4 border-t border-white/10${
+          selectedFile ? " chat-composer-file-attached" : ""
+        }`}
+      >
         <input
           ref={fileInputRef}
           type="file"
@@ -381,31 +461,37 @@ export default function ChatPanel({
           accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.yaml,.yml,.log,.png,.jpg,.jpeg,.gif,.webp"
           onChange={(event) => {
             const file = event.currentTarget.files?.[0] ?? null;
-            onFileChange(file);
+            updateSelectedFile(file);
             event.currentTarget.value = "";
             setError(null);
           }}
         />
         {selectedFile && (
-          <div className="chat-file-preview" aria-live="polite">
+          <div className="chat-file-preview flex flex-col items-start gap-1.5" aria-live="polite">
             {filePreview?.file === selectedFile ? (
-              <img src={filePreview.url} alt={`Preview of ${selectedFile.name}`} />
+              <img
+                src={filePreview.url}
+                alt={`Preview of ${selectedFile.name}`}
+                className="max-h-28 w-auto rounded object-contain"
+              />
             ) : (
               <Icon name="file" size={24} />
             )}
-            <span className="chat-file-name" title={selectedFile.name}>
-              {selectedFile.name}
-            </span>
-            <button
-              type="button"
-              className="chat-file-remove"
-              aria-label={`Remove ${selectedFile.name}`}
-              title="Remove attached file"
-              disabled={sending}
-              onClick={() => onFileChange(null)}
-            >
-              <Icon name="close" size={14} />
-            </button>
+            <div className="flex items-center gap-2 max-w-full">
+              <span className="chat-file-name" title={selectedFile.name}>
+                {selectedFile.name}
+              </span>
+              <button
+                type="button"
+                className="chat-file-remove"
+                aria-label={`Remove ${selectedFile.name}`}
+                title="Remove attached file"
+                disabled={sending}
+                onClick={() => updateSelectedFile(null)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
           </div>
         )}
         <div className="chat-composer-controls">
@@ -430,7 +516,11 @@ export default function ChatPanel({
                 void submit();
               }
             }}
-            placeholder={selectedFile ? "Type a prompt about the attached file…" : "Chat, attach a file, or ask for an image…"}
+            placeholder={
+              selectedFile
+                ? "Type a prompt about the attached file…"
+                : "Chat, attach a file, or ask for an image…"
+            }
             disabled={sending || !connected}
             className={`chat-composer-input${selectedFile ? " chat-composer-input-expanded" : ""}`}
           />
