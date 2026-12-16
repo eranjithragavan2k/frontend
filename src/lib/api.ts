@@ -185,6 +185,9 @@ export interface ShoppingProduct {
   source: string;
   link: string;
   image_url: string | null;
+  specifications: string[];
+  rating: string;
+  warranty: string;
   offers: ShoppingOffer[];
 }
 
@@ -223,6 +226,9 @@ export interface ShoppingSearchResponse {
 
 export interface ShoppingCompareResponse {
   product_name: string;
+  specifications: string[];
+  rating: string;
+  warranty: string;
   offers: ShoppingOffer[];
   recommendation: string;
   sources: ShoppingSource[];
@@ -652,6 +658,30 @@ export async function compareShoppingProduct(
       signal,
     },
     90_000,
+  );
+}
+
+export interface FilePreviewContent {
+  file_name: string;
+  size_bytes: number;
+  content_type: string;
+  content: string;
+}
+
+export async function previewFileContent(
+  file: File,
+  signal?: AbortSignal,
+): Promise<FilePreviewContent> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiRequest<FilePreviewContent>(
+    "/api/files/preview",
+    {
+      method: "POST",
+      body: form,
+      signal,
+    },
+    60_000,
   );
 }
 

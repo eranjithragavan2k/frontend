@@ -18,14 +18,12 @@ interface Props {
   connected: boolean;
   geminiConfigured: boolean;
   voiceAssistedMode: boolean;
-  onSendProductLink: (url: string) => void;
 }
 
 export default function SmartShoppingPanel({
   connected,
   geminiConfigured,
   voiceAssistedMode,
-  onSendProductLink,
 }: Props) {
   const [query, setQuery] = useState("");
   const [searchedQuery, setSearchedQuery] = useState("");
@@ -203,6 +201,11 @@ export default function SmartShoppingPanel({
           <div className="feature-eyebrow">GEMINI&apos;S BEST PRODUCT MATCH</div>
           <h2>{bestMatchProduct.name}</h2>
           <p>{searchResult.best_match_reason ?? "Selected from the grounded product listings."}</p>
+          <ProductDetails
+            specifications={bestMatchProduct.specifications}
+            rating={bestMatchProduct.rating}
+            warranty={bestMatchProduct.warranty}
+          />
         </article>
       )}
       {searchResult?.category === "shopping" && products.length > 0 && (
@@ -210,7 +213,7 @@ export default function SmartShoppingPanel({
           <p className="shopping-data-note">
             {voiceAssistedMode
               ? "Voice-assisted mode is active: selecting a product immediately opens its retailer page."
-              : "Select a product to review its retailer URL and send it to chat. Product listings and prices are based on cited Google Search sources."}{" "}
+              : "Select a product to compare retailer offers, then choose Send to open its retailer. Product details and prices are based on cited Google Search sources."}{" "}
             Prices and availability may change.
           </p>
           <div className="shopping-table-scroll">
@@ -239,7 +242,7 @@ export default function SmartShoppingPanel({
                           aria-label={
                             voiceAssistedMode
                               ? `Open ${product.name} at the retailer`
-                              : `Select ${product.name} and send its link to chat`
+                              : `Select ${product.name} for comparison; Send opens its retailer`
                           }
                         />
                       </td>
@@ -249,6 +252,11 @@ export default function SmartShoppingPanel({
                           <span className="shopping-product-source">Gemini best match</span>
                         )}
                         <span className="shopping-product-source">{product.source}</span>
+                        <ProductDetails
+                          specifications={product.specifications}
+                          rating={product.rating}
+                          warranty={product.warranty}
+                        />
                         {product.image_url && (
                           <a href={product.image_url} target="_blank" rel="noreferrer">
                             <Image
@@ -306,8 +314,8 @@ export default function SmartShoppingPanel({
           <button
             className="feature-action"
             type="button"
-            aria-label="Send retailer link to chat"
-            onClick={() => onSendProductLink(selectedProduct.link)}
+            aria-label="Send and open selected retailer"
+            onClick={() => window.location.assign(selectedProduct.link)}
           >
             <Icon name="send" size={15} />
             Send
@@ -325,6 +333,11 @@ export default function SmartShoppingPanel({
           <div className="feature-eyebrow">GEMINI COMPARISON</div>
           <h2>{comparison.product_name}</h2>
           <p>{comparison.recommendation}</p>
+          <ProductDetails
+            specifications={comparison.specifications}
+            rating={comparison.rating}
+            warranty={comparison.warranty}
+          />
           {comparison.offers.length > 0 && (
             <div className="shopping-offer-list">
               {comparison.offers.map((offer, index) => (
@@ -346,6 +359,28 @@ export default function SmartShoppingPanel({
       )}
       {!comparison && <GroundedSources sources={sources} />}
     </section>
+  );
+}
+
+function ProductDetails({
+  specifications,
+  rating,
+  warranty,
+}: {
+  specifications: string[];
+  rating: string;
+  warranty: string;
+}) {
+  if (specifications.length === 0 && !rating && !warranty) return null;
+
+  return (
+    <div className="shopping-product-details">
+      {specifications.length > 0 && (
+        <span><strong>Specifications:</strong> {specifications.join(" · ")}</span>
+      )}
+      {rating && <span><strong>Rating:</strong> {rating}</span>}
+      {warranty && <span><strong>Warranty:</strong> {warranty}</span>}
+    </div>
   );
 }
 

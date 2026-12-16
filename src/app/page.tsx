@@ -314,10 +314,6 @@ export default function Home() {
       setActiveFeature(nextFeature);
     }
   }, [activeFeature]);
-  const sendShoppingLinkToChat = useCallback((url: string) => {
-    setDraft(url);
-    navigateToFeature("chat");
-  }, [navigateToFeature, setDraft]);
   const goBack = useCallback(() => {
     const previousFeature = navigationHistory.at(-1);
     if (!previousFeature) return;
@@ -359,7 +355,7 @@ export default function Home() {
       case "history":
         return <HistoryPanel />;
       case "shopping":
-        return <SmartShoppingPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} voiceAssistedMode={voiceAssistedMode} onSendProductLink={sendShoppingLinkToChat} />;
+        return <SmartShoppingPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} voiceAssistedMode={voiceAssistedMode} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":

@@ -5,13 +5,37 @@ import Image from "next/image";
 
 import Icon from "@/components/ui/Icon";
 import FormattedResponse from "@/components/ui/FormattedResponse";
-import type { ChatResponse } from "@/lib/api";
+import { previewFileContent, type ChatResponse } from "@/lib/api";
 
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  attachment?: {
+    name: string;
+    contentType: string;
+    sizeBytes: number;
+  };
   link?: { href: string; label: string };
   typing?: boolean;
+}
+
+const TEXT_FILE_EXTENSIONS = new Set([
+  ".csv",
+  ".json",
+  ".log",
+  ".md",
+  ".txt",
+  ".yaml",
+  ".yml",
+]);
+
+function fileExtension(file: File): string {
+  const dot = file.name.lastIndexOf(".");
+  return dot >= 0 ? file.name.slice(dot).toLowerCase() : "";
+}
+
+function isPdfFile(file: File): boolean {
+  return file.type === "application/pdf" || fileExtension(file) === ".pdf";
 }
 
 interface Props {
@@ -45,15 +69,26 @@ export default function ChatPanel({
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [fileViewerOpen, setFileViewerOpen] = useState(false);
+  const [fileViewerContent, setFileViewerContent] = useState<string | null>(null);
+  const [fileViewerLoading, setFileViewerLoading] = useState(false);
+  const [fileViewerError, setFileViewerError] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
+  const previewRequestRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => activeRequestRef.current?.abort(), []);
+  useEffect(() => () => {
+    activeRequestRef.current?.abort();
+    previewRequestRef.current?.abort();
+  }, []);
 
   useEffect(() => {
-    if (!selectedFile?.type.startsWith("image/")) {
+    if (
+      !selectedFile
+      || (!selectedFile.type.startsWith("image/") && !isPdfFile(selectedFile))
+    ) {
       setFilePreviewUrl(null);
       return;
     }
@@ -97,6 +132,47 @@ export default function ChatPanel({
     }
   };
 
+  const openFilePreview = async () => {
+    const file = selectedFile;
+    if (!file) return;
+    previewRequestRef.current?.abort();
+    const request = new AbortController();
+    previewRequestRef.current = request;
+    setFileViewerOpen(true);
+    setFileViewerContent(null);
+    setFileViewerError(null);
+
+    if (file.type.startsWith("image/") || isPdfFile(file)) return;
+
+    setFileViewerLoading(true);
+    try {
+      const content = TEXT_FILE_EXTENSIONS.has(fileExtension(file))
+        ? await file.text()
+        : (await previewFileContent(file, request.signal)).content;
+      if (!request.signal.aborted) setFileViewerContent(content);
+    } catch (previewError) {
+      if (!request.signal.aborted) {
+        setFileViewerError(
+          previewError instanceof Error
+            ? previewError.message
+            : "Could not preview this file.",
+        );
+      }
+    } finally {
+      if (previewRequestRef.current === request) {
+        previewRequestRef.current = null;
+        setFileViewerLoading(false);
+      }
+    }
+  };
+
+  const closeFilePreview = () => {
+    previewRequestRef.current?.abort();
+    previewRequestRef.current = null;
+    setFileViewerOpen(false);
+    setFileViewerLoading(false);
+  };
+
   const submit = async () => {
     const value = draft.trim();
     if (!value || sending) return;
@@ -111,6 +187,15 @@ export default function ChatPanel({
     const userMessage: ChatMessage = {
       role: "user",
       content: value,
+      ...(selectedFile
+        ? {
+            attachment: {
+              name: selectedFile.name,
+              contentType: selectedFile.type || "application/octet-stream",
+              sizeBytes: selectedFile.size,
+            },
+          }
+        : {}),
     };
     setMessages((previous) => [...previous, userMessage].slice(-40));
     setError(null);
@@ -298,7 +383,18 @@ export default function ChatPanel({
                     {item.typing && <span className="typing-cursor" aria-hidden="true" />}
                   </>
                 ) : (
-                  item.content
+                  <>
+                    {item.attachment && (
+                      <div className="chat-message-attachment">
+                        <Icon name="file" size={14} />
+                        <span>{item.attachment.name}</span>
+                        <small>
+                          {item.attachment.contentType} · {Math.ceil(item.attachment.sizeBytes / 1024)} KB
+                        </small>
+                      </div>
+                    )}
+                    <div>{item.content}</div>
+                  </>
                 )}
               </div>
               {item.role === "user" && (
@@ -329,24 +425,37 @@ export default function ChatPanel({
       >
         {selectedFile && (
           <div className="chat-file-preview" aria-live="polite">
-            {filePreviewUrl ? (
-              <Image
-                src={filePreviewUrl}
-                alt={`Preview of ${selectedFile.name}`}
-                width={96}
-                height={72}
-                unoptimized
-              />
-            ) : (
-              <Icon name="file" size={24} />
-            )}
-            <span className="chat-file-name" title={selectedFile.name}>{selectedFile.name}</span>
+            <button
+              type="button"
+              className="chat-file-preview-trigger"
+              aria-label={`Preview ${selectedFile.name}`}
+              onClick={() => void openFilePreview()}
+            >
+              {filePreviewUrl && selectedFile.type.startsWith("image/") ? (
+                <Image
+                  src={filePreviewUrl}
+                  alt=""
+                  width={96}
+                  height={72}
+                  unoptimized
+                />
+              ) : (
+                <Icon name="file" size={24} />
+              )}
+              <span className="chat-file-name" title={selectedFile.name}>{selectedFile.name}</span>
+            </button>
             <button
               type="button"
               className="chat-file-remove"
               disabled={sending}
               aria-label="Remove attached file"
-              onClick={() => setSelectedFile(null)}
+              onClick={() => {
+                previewRequestRef.current?.abort();
+                setSelectedFile(null);
+                setFileViewerOpen(false);
+                setFileViewerContent(null);
+                setFileViewerError(null);
+              }}
             >
               <Icon name="close" size={14} />
             </button>
@@ -361,6 +470,9 @@ export default function ChatPanel({
             disabled={sending || !connected}
             onChange={(event) => {
               setSelectedFile(event.currentTarget.files?.[0] ?? null);
+              setFileViewerOpen(false);
+              setFileViewerContent(null);
+              setFileViewerError(null);
               event.currentTarget.value = "";
             }}
           />
@@ -385,7 +497,7 @@ export default function ChatPanel({
                 void submit();
               }
             }}
-            placeholder="Chat or ask for an image…"
+            placeholder="Type your message…"
             disabled={sending || !connected}
             className={`chat-composer-input ${selectedFile ? "chat-composer-input-expanded" : ""}`}
           />
@@ -399,6 +511,55 @@ export default function ChatPanel({
           </button>
         </div>
       </div>
+      {fileViewerOpen && selectedFile && (
+        <div
+          className="file-preview-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeFilePreview();
+          }}
+        >
+          <section
+            className="file-preview-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="file-preview-title"
+          >
+            <header className="file-preview-header">
+              <h2 id="file-preview-title">{selectedFile.name}</h2>
+              <button
+                type="button"
+                className="chat-file-remove"
+                aria-label="Close file preview"
+                onClick={closeFilePreview}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </header>
+            {selectedFile.type.startsWith("image/") && filePreviewUrl && (
+              <Image
+                className="file-preview-image"
+                src={filePreviewUrl}
+                alt={`Full preview of ${selectedFile.name}`}
+                width={1600}
+                height={1200}
+                unoptimized
+              />
+            )}
+            {isPdfFile(selectedFile) && filePreviewUrl && (
+              <iframe
+                className="file-preview-pdf"
+                src={filePreviewUrl}
+                title={`Full preview of ${selectedFile.name}`}
+              />
+            )}
+            {fileViewerLoading && <p className="file-preview-status">Loading full file content…</p>}
+            {fileViewerError && <p className="file-preview-error" role="alert">{fileViewerError}</p>}
+            {fileViewerContent !== null && (
+              <pre className="file-preview-content">{fileViewerContent}</pre>
+            )}
+          </section>
+        </div>
+      )}
     </section>
   );
 }
