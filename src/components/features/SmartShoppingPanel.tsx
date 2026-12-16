@@ -9,6 +9,7 @@ import {
   compareShoppingProduct,
   searchShoppingProducts,
   type ShoppingCompareResponse,
+  type ShoppingOffer,
   type ShoppingProduct,
   type ShoppingSearchResponse,
   type ShoppingSource,
@@ -201,9 +202,23 @@ export default function SmartShoppingPanel({
           <div className="feature-eyebrow">GEMINI&apos;S BEST PRODUCT MATCH</div>
           <h2>{bestMatchProduct.name}</h2>
           <p>{searchResult.best_match_reason ?? "Selected from the grounded product listings."}</p>
+          {bestMatchProduct.image_url && (
+            <a href={bestMatchProduct.image_url} target="_blank" rel="noreferrer">
+              <Image
+                className="shopping-featured-image"
+                src={bestMatchProduct.image_url}
+                alt={`${bestMatchProduct.name} selected product image`}
+                width={320}
+                height={240}
+                unoptimized
+                referrerPolicy="no-referrer"
+              />
+            </a>
+          )}
           <ProductDetails
             specifications={bestMatchProduct.specifications}
-            rating={bestMatchProduct.rating}
+            userRating={bestMatchProduct.user_rating}
+            platformRating={bestMatchProduct.platform_rating}
             warranty={bestMatchProduct.warranty}
           />
         </article>
@@ -254,7 +269,8 @@ export default function SmartShoppingPanel({
                         <span className="shopping-product-source">{product.source}</span>
                         <ProductDetails
                           specifications={product.specifications}
-                          rating={product.rating}
+                          userRating={product.user_rating}
+                          platformRating={product.platform_rating}
                           warranty={product.warranty}
                         />
                         {product.image_url && (
@@ -274,19 +290,7 @@ export default function SmartShoppingPanel({
                       </td>
                       <td>{product.price}</td>
                       <td>
-                        <div className="shopping-offer-list">
-                          {product.offers.map((offer, index) => (
-                            <span key={`${offer.site}-${offer.link}-${index}`}>
-                              {offer.link ? (
-                                <a href={offer.link} target="_blank" rel="noreferrer">{offer.site}</a>
-                              ) : offer.site}
-                              {": "}{offer.total ?? offer.price}
-                              {offer.image_url && (
-                                <> · <a href={offer.image_url} target="_blank" rel="noreferrer">Image</a></>
-                              )}
-                            </span>
-                          ))}
-                        </div>
+                        <OfferComparisonTable offers={product.offers} />
                         {isSelected && comparing && (
                           <span className="shopping-product-source">Gemini is checking current retailer offers…</span>
                         )}
@@ -333,23 +337,27 @@ export default function SmartShoppingPanel({
           <div className="feature-eyebrow">GEMINI COMPARISON</div>
           <h2>{comparison.product_name}</h2>
           <p>{comparison.recommendation}</p>
+          {selectedProduct?.image_url && (
+            <a href={selectedProduct.image_url} target="_blank" rel="noreferrer">
+              <Image
+                className="shopping-featured-image"
+                src={selectedProduct.image_url}
+                alt={`${comparison.product_name} selected product image`}
+                width={320}
+                height={240}
+                unoptimized
+                referrerPolicy="no-referrer"
+              />
+            </a>
+          )}
           <ProductDetails
             specifications={comparison.specifications}
-            rating={comparison.rating}
+            userRating={comparison.user_rating}
+            platformRating={comparison.platform_rating}
             warranty={comparison.warranty}
           />
           {comparison.offers.length > 0 && (
-            <div className="shopping-offer-list">
-              {comparison.offers.map((offer, index) => (
-                <span key={`${offer.site}-${offer.link}-${index}`}>
-                  <a href={offer.link} target="_blank" rel="noreferrer">{offer.site}</a>
-                  {": "}{offer.total ?? offer.price}
-                  {offer.image_url && (
-                    <> · <a href={offer.image_url} target="_blank" rel="noreferrer">Image source</a></>
-                  )}
-                </span>
-              ))}
-            </div>
+            <OfferComparisonTable offers={comparison.offers} />
           )}
           {comparison.offers.length === 0 && (
             <p className="shopping-muted">No cited retailer offers were found for this product.</p>
@@ -364,22 +372,58 @@ export default function SmartShoppingPanel({
 
 function ProductDetails({
   specifications,
-  rating,
+  userRating,
+  platformRating,
   warranty,
 }: {
   specifications: string[];
-  rating: string;
+  userRating: string;
+  platformRating: string;
   warranty: string;
 }) {
-  if (specifications.length === 0 && !rating && !warranty) return null;
+  if (specifications.length === 0 && !userRating && !platformRating && !warranty) return null;
 
   return (
     <div className="shopping-product-details">
       {specifications.length > 0 && (
         <span><strong>Specifications:</strong> {specifications.join(" · ")}</span>
       )}
-      {rating && <span><strong>Rating:</strong> {rating}</span>}
+      {userRating && <span><strong>User rating:</strong> {userRating}</span>}
+      {platformRating && <span><strong>Platform rating:</strong> {platformRating}</span>}
       {warranty && <span><strong>Warranty:</strong> {warranty}</span>}
+    </div>
+  );
+}
+
+function OfferComparisonTable({ offers }: { offers: ShoppingOffer[] }) {
+  if (offers.length === 0) return <span className="shopping-muted">No cited prices.</span>;
+
+  return (
+    <div className="shopping-price-table-scroll">
+      <table className="shopping-price-table">
+        <caption className="sr-only">Retailer price comparison</caption>
+        <thead>
+          <tr>
+            <th scope="col">Retailer</th>
+            <th scope="col">Price</th>
+            <th scope="col">Shipping</th>
+            <th scope="col">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {offers.map((offer, index) => (
+            <tr key={`${offer.site}-${offer.link}-${index}`}>
+              <td>
+                <a href={offer.link} target="_blank" rel="noreferrer">{offer.site}</a>
+                {offer.title && <span className="shopping-product-source">{offer.title}</span>}
+              </td>
+              <td>{offer.price}</td>
+              <td>{offer.shipping ?? "Not listed"}</td>
+              <td>{offer.total ?? offer.price}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

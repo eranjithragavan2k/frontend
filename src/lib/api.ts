@@ -186,7 +186,8 @@ export interface ShoppingProduct {
   link: string;
   image_url: string | null;
   specifications: string[];
-  rating: string;
+  user_rating: string;
+  platform_rating: string;
   warranty: string;
   offers: ShoppingOffer[];
 }
@@ -227,7 +228,8 @@ export interface ShoppingSearchResponse {
 export interface ShoppingCompareResponse {
   product_name: string;
   specifications: string[];
-  rating: string;
+  user_rating: string;
+  platform_rating: string;
   warranty: string;
   offers: ShoppingOffer[];
   recommendation: string;
