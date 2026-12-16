@@ -308,6 +308,7 @@ export default function VoiceConsole({
 
     if (message.type === "fallback") {
       fallbackModeRef.current = message.mode !== "live";
+      setError("");
       setVoiceNotice(message.message || "Switched to turn-based voice fallback.");
       const partialAssistantId = transcriptMessageIdsRef.current.assistant;
       if (partialAssistantId) {
@@ -319,6 +320,7 @@ export default function VoiceConsole({
     }
 
     if (message.type === "processing") {
+      setError("");
       setVoiceStatus("processing");
       return;
     }
