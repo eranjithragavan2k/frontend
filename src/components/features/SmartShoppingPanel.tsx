@@ -6,9 +6,8 @@ import Image from "next/image";
 
 import Icon from "@/components/ui/Icon";
 import {
-  compareShoppingProduct,
   searchShoppingProducts,
-  type ShoppingCompareResponse,
+  type ChatResponse,
   type ShoppingOffer,
   type ShoppingProduct,
   type ShoppingSearchResponse,
@@ -19,27 +18,27 @@ interface Props {
   connected: boolean;
   searchConfigured: boolean;
   voiceAssistedMode: boolean;
+  onSendToChat: (message: string) => Promise<ChatResponse>;
 }
 
 export default function SmartShoppingPanel({
   connected,
   searchConfigured,
   voiceAssistedMode,
+  onSendToChat,
 }: Props) {
   const [query, setQuery] = useState("");
   const [searchedQuery, setSearchedQuery] = useState("");
   const [searchResult, setSearchResult] = useState<ShoppingSearchResponse | null>(null);
   const [selectedId, setSelectedId] = useState("");
-  const [comparison, setComparison] = useState<ShoppingCompareResponse | null>(null);
   const [searching, setSearching] = useState(false);
-  const [comparing, setComparing] = useState(false);
+  const [sendingToChat, setSendingToChat] = useState(false);
+  const [chatReply, setChatReply] = useState("");
   const [error, setError] = useState("");
   const searchController = useRef<AbortController | null>(null);
-  const compareController = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
     searchController.current?.abort();
-    compareController.current?.abort();
   }, []);
 
   const submitSearch = async (event: FormEvent<HTMLFormElement>) => {
@@ -48,14 +47,13 @@ export default function SmartShoppingPanel({
     if (!connected || !searchConfigured || searchTerm.length < 2 || searching) return;
 
     searchController.current?.abort();
-    compareController.current?.abort();
     const controller = new AbortController();
     searchController.current = controller;
     setSearching(true);
     setError("");
     setSearchResult(null);
     setSelectedId("");
-    setComparison(null);
+    setChatReply("");
     setSearchedQuery(searchTerm);
 
     try {
@@ -75,36 +73,40 @@ export default function SmartShoppingPanel({
 
   const selectProduct = async (product: ShoppingProduct) => {
     setSelectedId(product.id);
-    setComparison(null);
     setError("");
-    compareController.current?.abort();
+    setChatReply("");
 
     if (voiceAssistedMode) {
       window.location.assign(product.link);
       return;
     }
 
-    if (!connected || !searchConfigured) return;
+    if (!connected || sendingToChat) return;
+    const offers = product.offers
+      .map((offer) => `${offer.site}: ${offer.price}${offer.total ? ` (total ${offer.total})` : ""}`)
+      .join("; ");
+    const productMessage = [
+      `Help me with this product: ${product.name}.`,
+      `Search query: ${searchedQuery}.`,
+      `Price: ${product.price}.`,
+      offers ? `Retailer offers: ${offers}.` : "",
+      product.specifications.length
+        ? `Specifications: ${product.specifications.join(", ")}.`
+        : "",
+      product.user_rating ? `User rating: ${product.user_rating}.` : "",
+      product.platform_rating ? `Platform rating: ${product.platform_rating}.` : "",
+      product.warranty ? `Warranty: ${product.warranty}.` : "",
+      `Product link: ${product.link}`,
+    ].filter(Boolean).join(" ");
 
-    const controller = new AbortController();
-    compareController.current = controller;
-    setComparing(true);
+    setSendingToChat(true);
     try {
-      const result = await compareShoppingProduct(
-        searchedQuery,
-        product.name,
-        controller.signal,
-      );
-      setComparison(result);
-    } catch (compareError) {
-      if (!controller.signal.aborted) {
-        setError(compareError instanceof Error ? compareError.message : "Could not compare retailer prices.");
-      }
+      const result = await onSendToChat(productMessage);
+      setChatReply(result.reply);
+    } catch (sendError) {
+      setError(sendError instanceof Error ? sendError.message : "Could not send this product to FRIDAY chat.");
     } finally {
-      if (compareController.current === controller) {
-        compareController.current = null;
-        setComparing(false);
-      }
+      setSendingToChat(false);
     }
   };
 
@@ -133,12 +135,12 @@ export default function SmartShoppingPanel({
             onChange={(event) => setQuery(event.target.value)}
             maxLength={300}
             placeholder="e.g. noise-cancelling headphones under ₹10,000"
-            disabled={searching || comparing}
+            disabled={searching || sendingToChat}
           />
           <button
             className="feature-action"
             type="submit"
-            disabled={!connected || !searchConfigured || query.trim().length < 2 || searching || comparing}
+            disabled={!connected || !searchConfigured || query.trim().length < 2 || searching || sendingToChat}
           >
             <Icon name="search" size={15} />
             {searching ? "Searching…" : "Search products"}
@@ -228,7 +230,7 @@ export default function SmartShoppingPanel({
           <p className="shopping-data-note">
             {voiceAssistedMode
               ? "Voice-assisted mode is active: selecting a product immediately opens its retailer page."
-              : "Select a product to compare retailer offers, then choose Send to open its retailer. Product details and prices are based on cited Google Search sources."}{" "}
+              : "Selecting a product sends its details to FRIDAY chat; choose Send to open its retailer. Product details and prices are based on cited Google Search sources."}{" "}
             Prices and availability may change.
           </p>
           <div className="shopping-table-scroll">
@@ -252,12 +254,12 @@ export default function SmartShoppingPanel({
                           name="shopping-product"
                           value={product.id}
                           checked={isSelected}
-                          disabled={comparing && !voiceAssistedMode}
+                          disabled={sendingToChat && !voiceAssistedMode}
                           onChange={() => void selectProduct(product)}
                           aria-label={
                             voiceAssistedMode
                               ? `Open ${product.name} at the retailer`
-                              : `Select ${product.name} for comparison; Send opens its retailer`
+                              : `Send ${product.name} details to FRIDAY chat; Send opens its retailer`
                           }
                         />
                       </td>
@@ -291,9 +293,6 @@ export default function SmartShoppingPanel({
                       <td>{product.price}</td>
                       <td>
                         <OfferComparisonTable offers={product.offers} />
-                        {isSelected && comparing && (
-                          <span className="shopping-product-source">Checking current retailer offers…</span>
-                        )}
                       </td>
                     </tr>
                   );
@@ -327,45 +326,18 @@ export default function SmartShoppingPanel({
         </div>
       )}
 
-      {selectedProduct && comparing && (
+      {sendingToChat && (
         <div className="shopping-comparison-result" role="status">
-          Gemini is reviewing current offers for {selectedProduct.name}…
+          Sending {selectedProduct?.name} to FRIDAY chat…
         </div>
       )}
-      {comparison && !comparing && (
+      {chatReply && (
         <article className="shopping-comparison-result" aria-live="polite">
-          <div className="feature-eyebrow">GEMINI COMPARISON</div>
-          <h2>{comparison.product_name}</h2>
-          <p>{comparison.recommendation}</p>
-          {selectedProduct?.image_url && (
-            <a href={selectedProduct.image_url} target="_blank" rel="noreferrer">
-              <Image
-                className="shopping-featured-image"
-                src={selectedProduct.image_url}
-                alt={`${comparison.product_name} selected product image`}
-                width={320}
-                height={240}
-                unoptimized
-                referrerPolicy="no-referrer"
-              />
-            </a>
-          )}
-          <ProductDetails
-            specifications={comparison.specifications}
-            userRating={comparison.user_rating}
-            platformRating={comparison.platform_rating}
-            warranty={comparison.warranty}
-          />
-          {comparison.offers.length > 0 && (
-            <OfferComparisonTable offers={comparison.offers} />
-          )}
-          {comparison.offers.length === 0 && (
-            <p className="shopping-muted">No cited retailer offers were found for this product.</p>
-          )}
-          <GroundedSources sources={comparison.sources} />
+          <div className="feature-eyebrow">FRIDAY CHAT</div>
+          <p>{chatReply}</p>
         </article>
       )}
-      {!comparison && <GroundedSources sources={sources} />}
+      <GroundedSources sources={sources} />
     </section>
   );
 }

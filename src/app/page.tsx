@@ -300,6 +300,10 @@ export default function Home() {
       setActiveFeature(nextFeature);
     }
   }, [activeFeature]);
+  const handleShoppingProductSend = useCallback(
+    (message: string) => handleSend(message, null),
+    [handleSend],
+  );
   const goBack = useCallback(() => {
     const previousFeature = navigationHistory.at(-1);
     if (!previousFeature) return;
@@ -341,7 +345,7 @@ export default function Home() {
       case "history":
         return <HistoryPanel />;
       case "shopping":
-        return <SmartShoppingPanel connected={backendStatus === "online"} searchConfigured={productSearchConfigured} voiceAssistedMode={voiceAssistedMode} />;
+        return <SmartShoppingPanel connected={backendStatus === "online"} searchConfigured={productSearchConfigured} voiceAssistedMode={voiceAssistedMode} onSendToChat={handleShoppingProductSend} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":
