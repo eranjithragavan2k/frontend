@@ -635,7 +635,7 @@ export async function searchShoppingProducts(
       body: JSON.stringify({ query }),
       signal,
     },
-    45_000,
+    120_000,
   );
 }
 
