@@ -52,8 +52,7 @@ export default function Home() {
   }>());
   const conversationRef = useRef<{
     lastInputAt: number | null;
-    interactionId: string | null;
-  }>({ lastInputAt: null, interactionId: null });
+  }>({ lastInputAt: null });
   const [conversationEpoch, setConversationEpoch] = useState(0);
   const [activeFeature, setActiveFeature] = useState<FeatureId>("home");
   const [navigationHistory, setNavigationHistory] = useState<FeatureId[]>([]);
@@ -83,7 +82,7 @@ export default function Home() {
     const handleAuthExpired = () => {
       setCurrentUser(null);
       setSelectedFile(null);
-      conversationRef.current = { lastInputAt: null, interactionId: null };
+      conversationRef.current = { lastInputAt: null };
       setAuthChecking(false);
       setActiveFeature("home");
       setAuthError("Your session expired after 48 hours without activity. Sign in again.");
@@ -213,18 +212,16 @@ export default function Home() {
   const handleSend = useCallback(
     async (
       message: string,
-      previousInteractionId: string | null,
+      _previousInteractionId: string | null,
       signal?: AbortSignal,
       file?: File | null,
     ): Promise<ChatResponse> => {
       const now = Date.now();
       const session = conversationRef.current;
       const startsNewThread = isConversationIdle(session.lastInputAt, now);
-      if (startsNewThread) session.interactionId = null;
       session.lastInputAt = now;
-      const interactionId = startsNewThread
-        ? null
-        : session.interactionId ?? previousInteractionId;
+      // Each request is an independent Gemini turn; history is saved separately.
+      const interactionId = null;
 
       let result: ChatResponse;
       if (file) {
@@ -270,22 +267,17 @@ export default function Home() {
         }
       }
 
-      session.interactionId = result.interaction_id || interactionId;
       return { ...result, new_thread: startsNewThread };
     },
     [systemPrompt],
   );
   const startNewThread = useCallback(() => {
-    conversationRef.current = { lastInputAt: null, interactionId: null };
+    conversationRef.current = { lastInputAt: null };
     setConversationEpoch((current) => current + 1);
   }, []);
   const markVoiceInput = useCallback(() => {
     const now = Date.now();
-    const session = conversationRef.current;
-    if (isConversationIdle(session.lastInputAt, now)) {
-      session.interactionId = null;
-    }
-    session.lastInputAt = now;
+    conversationRef.current.lastInputAt = now;
   }, []);
   const registerGenerationAbort = useCallback((abort: () => void) => {
     const registration = { id: Symbol("generation"), abort };
@@ -323,7 +315,7 @@ export default function Home() {
   const handleAuthenticated = useCallback((user: AuthUser) => {
     setCurrentUser(user);
     setSelectedFile(null);
-    conversationRef.current = { lastInputAt: null, interactionId: null };
+    conversationRef.current = { lastInputAt: null };
     setAuthChecking(false);
     setAuthError("");
     setActiveFeature("home");
@@ -333,7 +325,7 @@ export default function Home() {
       await logoutAccount();
       setCurrentUser(null);
       setSelectedFile(null);
-      conversationRef.current = { lastInputAt: null, interactionId: null };
+      conversationRef.current = { lastInputAt: null };
       setActiveFeature("home");
       setAuthError("");
     } catch (error) {

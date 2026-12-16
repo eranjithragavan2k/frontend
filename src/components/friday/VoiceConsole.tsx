@@ -789,7 +789,7 @@ export default function VoiceConsole({
       );
       if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (activeRequestRef.current === request) activeRequestRef.current = null;
-      setInteractionId(result.interaction_id);
+      setInteractionId(null);
       if (clearDraftOnSuccess) setCommand("");
       const assistantMessage: ConsoleMessage = {
         id: String(++messageSequenceRef.current),

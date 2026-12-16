@@ -63,7 +63,6 @@ export default function ChatPanel({
   onSend,
 }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [interactionId, setInteractionId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
@@ -207,14 +206,13 @@ export default function ChatPanel({
     try {
       const result = await onSend(
         value,
-        interactionId,
+        null,
         request.signal,
         selectedFile,
       );
       if (request.signal.aborted) return;
       onDraftChange("");
       setSelectedFile(null);
-      setInteractionId(result.interaction_id);
       const assistantMessage: ChatMessage = {
         role: "assistant",
         content: result.reply,
@@ -307,7 +305,6 @@ export default function ChatPanel({
             disabled={sending}
             onClick={() => {
               setMessages([]);
-              setInteractionId(null);
               onNewThread();
             }}
           >
