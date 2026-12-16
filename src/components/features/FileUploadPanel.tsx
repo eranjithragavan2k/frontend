@@ -345,12 +345,12 @@ export default function FileUploadPanel({
               <button
                 type="button"
                 className="primary-button px-3 py-2 text-sm disabled:opacity-40"
-                aria-label={sending ? "Analyzing files" : "Send files"}
-                title={sending ? "Analyzing files" : "Send files"}
+                aria-label={sending ? "Processing file" : "Analyze files"}
+                title={sending ? "Processing file" : "Analyze files"}
                 disabled={!connected || !geminiConfigured || sending || !analysisPrompt.trim()}
                 onClick={() => void submit()}
               >
-                {sending ? <Icon name="activity" size={17} /> : <Icon name="send" size={17} />}
+                {sending ? <Icon name="activity" size={17} /> : "Analyze files"}
               </button>
             </div>
           </div>
@@ -421,7 +421,7 @@ export default function FileUploadPanel({
               onClick={() => void createStudy()}
             >
               <Icon name="sparkles" size={15} />
-              {creatingStudy ? "Preparing study set…" : "Generate assessment"}
+              {creatingStudy ? "Processing file…" : "Create assessment"}
             </button>
           </section>
         </>
@@ -437,7 +437,7 @@ export default function FileUploadPanel({
         </article>
       )}
       {studyError && <p className="feature-error" role="alert">{studyError}</p>}
-      {creatingStudy && <div className="empty-state" role="status">Extracting topics and preparing your assessment…</div>}
+      {creatingStudy && <div className="empty-state" role="status">Processing file and preparing your assessment…</div>}
       {study && (
         <section className="assessment-result" aria-labelledby="assessment-title">
           <div className="feature-eyebrow">STUDY SET · {study.filenames.join(", ")}</div>

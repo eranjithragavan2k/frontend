@@ -59,6 +59,7 @@ export default function Home() {
   const [backendStatus, setBackendStatus] = useState<"online" | "offline" | "checking">("checking");
   const [historyDatabaseConnected, setHistoryDatabaseConnected] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
+  const [productSearchConfigured, setProductSearchConfigured] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [draft, setDraft] = usePersistentDraft(
@@ -169,6 +170,7 @@ export default function Home() {
           setBackendStatus(health.status === "online" ? "online" : "offline");
           setHistoryDatabaseConnected(health.chat_history_database === "connected");
           setGeminiConfigured(health.gemini === "configured");
+          setProductSearchConfigured(health.product_search === "configured");
           setBackendError("");
         }
       } catch (error) {
@@ -176,6 +178,7 @@ export default function Home() {
           setBackendStatus("offline");
           setHistoryDatabaseConnected(false);
           setGeminiConfigured(false);
+          setProductSearchConfigured(false);
           setBackendError(
             error instanceof Error
               ? error.message
@@ -338,7 +341,7 @@ export default function Home() {
       case "history":
         return <HistoryPanel />;
       case "shopping":
-        return <SmartShoppingPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} voiceAssistedMode={voiceAssistedMode} />;
+        return <SmartShoppingPanel connected={backendStatus === "online"} searchConfigured={productSearchConfigured} voiceAssistedMode={voiceAssistedMode} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":

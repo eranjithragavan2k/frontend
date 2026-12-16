@@ -626,7 +626,7 @@ export default function VoiceConsole({
       muteGain = audioMuteGain;
       audioMuteGain.gain.value = 0;
       const preRollFrames: ArrayBuffer[] = [];
-      const vadStartFrames = 2;
+      const vadStartFrames = 3;
       const vadHangoverFrames = 6;
       let noiseFloor = 0.003;
       let speechCandidateFrames = 0;
@@ -663,7 +663,7 @@ export default function VoiceConsole({
         const pcm = encodePcm16(input, audioContext.sampleRate);
         if (pcm.byteLength === 0) return;
 
-        const threshold = Math.max(0.01, noiseFloor * 2.5);
+        const threshold = Math.max(0.018, noiseFloor * 3);
         const voiceDetected = rms >= threshold;
         const silence = new ArrayBuffer(pcm.byteLength);
         if (!speechActive) {

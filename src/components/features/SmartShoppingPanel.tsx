@@ -17,13 +17,13 @@ import {
 
 interface Props {
   connected: boolean;
-  geminiConfigured: boolean;
+  searchConfigured: boolean;
   voiceAssistedMode: boolean;
 }
 
 export default function SmartShoppingPanel({
   connected,
-  geminiConfigured,
+  searchConfigured,
   voiceAssistedMode,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -45,7 +45,7 @@ export default function SmartShoppingPanel({
   const submitSearch = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const searchTerm = query.trim();
-    if (searchTerm.length < 2 || searching) return;
+    if (!connected || !searchConfigured || searchTerm.length < 2 || searching) return;
 
     searchController.current?.abort();
     compareController.current?.abort();
@@ -84,7 +84,7 @@ export default function SmartShoppingPanel({
       return;
     }
 
-    if (!geminiConfigured) return;
+    if (!connected || !searchConfigured) return;
 
     const controller = new AbortController();
     compareController.current = controller;
@@ -138,7 +138,7 @@ export default function SmartShoppingPanel({
           <button
             className="feature-action"
             type="submit"
-            disabled={!connected || !geminiConfigured || query.trim().length < 2 || searching || comparing}
+            disabled={!connected || !searchConfigured || query.trim().length < 2 || searching || comparing}
           >
             <Icon name="search" size={15} />
             {searching ? "Searching…" : "Search products"}
@@ -147,9 +147,9 @@ export default function SmartShoppingPanel({
       </form>
 
       {!connected && <p className="feature-error">Connect to the FRIDAY backend to search products.</p>}
-      {connected && !geminiConfigured && (
+      {connected && !searchConfigured && (
         <p className="feature-error">
-          Configure GEMINI_API_KEY in backend/.env to enable grounded product search and comparisons.
+          Configure GEMINI_API_KEY with Google Search access or OPENAI_API_KEY with a web-search model to enable live product search.
         </p>
       )}
       {error && <p className="feature-error" role="alert">{error}</p>}
@@ -199,7 +199,7 @@ export default function SmartShoppingPanel({
       )}
       {searchResult?.category === "shopping" && bestMatchProduct && (
         <article className="shopping-comparison-result shopping-best-match" aria-live="polite">
-          <div className="feature-eyebrow">GEMINI&apos;S BEST PRODUCT MATCH</div>
+          <div className="feature-eyebrow">FRIDAY&apos;S BEST PRODUCT MATCH</div>
           <h2>{bestMatchProduct.name}</h2>
           <p>{searchResult.best_match_reason ?? "Selected from the grounded product listings."}</p>
           {bestMatchProduct.image_url && (
@@ -264,7 +264,7 @@ export default function SmartShoppingPanel({
                       <td>
                         <a href={product.link} target="_blank" rel="noreferrer">{product.name}</a>
                         {product.id === searchResult.best_match_id && (
-                          <span className="shopping-product-source">Gemini best match</span>
+                          <span className="shopping-product-source">AI match</span>
                         )}
                         <span className="shopping-product-source">{product.source}</span>
                         <ProductDetails
@@ -292,7 +292,7 @@ export default function SmartShoppingPanel({
                       <td>
                         <OfferComparisonTable offers={product.offers} />
                         {isSelected && comparing && (
-                          <span className="shopping-product-source">Gemini is checking current retailer offers…</span>
+                          <span className="shopping-product-source">Checking current retailer offers…</span>
                         )}
                       </td>
                     </tr>
