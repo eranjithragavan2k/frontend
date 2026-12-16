@@ -24,7 +24,6 @@ import { isConversationIdle } from "@/lib/conversation";
 import usePersistentDraft from "@/hooks/usePersistentDraft";
 
 const SPEAK_KEY = "friday-speak-replies-v1";
-const LANGUAGE_KEY = "friday-speech-language-v1";
 const THEME_KEY = "friday-theme-v1";
 const SYSTEM_PROMPT_KEY = "friday-system-prompt-v1";
 
@@ -70,7 +69,6 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [speakReplies, setSpeakReplies] = useState(false);
   const [voiceAssistedMode, setVoiceAssistedMode] = useState(false);
-  const [speechLanguage, setSpeechLanguage] = useState("en-US");
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -123,7 +121,6 @@ export default function Home() {
     setSettingsLoadedFor(null);
     const timer = window.setTimeout(() => {
       setSpeakReplies(readBoolean(scopedPreferenceKey(SPEAK_KEY, currentUser.id), false));
-      setSpeechLanguage(readString(scopedPreferenceKey(LANGUAGE_KEY, currentUser.id), "en-US"));
       setThemeId(readString(scopedPreferenceKey(THEME_KEY, currentUser.id), DEFAULT_THEME_ID));
       setSystemPrompt(readString(scopedPreferenceKey(SYSTEM_PROMPT_KEY, currentUser.id), ""));
       setSettingsLoaded(true);
@@ -137,12 +134,6 @@ export default function Home() {
       try { localStorage.setItem(scopedPreferenceKey(SPEAK_KEY, currentUser.id), String(speakReplies)); } catch { /* Preferences remain usable without storage. */ }
     }
   }, [currentUser, speakReplies, settingsLoaded, settingsLoadedFor]);
-
-  useEffect(() => {
-    if (currentUser && settingsLoaded && settingsLoadedFor === currentUser.id) {
-      try { localStorage.setItem(scopedPreferenceKey(LANGUAGE_KEY, currentUser.id), speechLanguage); } catch { /* Preferences remain usable without storage. */ }
-    }
-  }, [currentUser, speechLanguage, settingsLoaded, settingsLoadedFor]);
 
   useEffect(() => {
     if (!currentUser || !settingsLoaded || settingsLoadedFor !== currentUser.id) return;
@@ -357,7 +348,7 @@ export default function Home() {
       case "system":
         return <SystemMonitorPanel />;
       case "settings":
-        return <SettingsPanel connected={backendStatus === "online"} historyDatabaseConnected={historyDatabaseConnected} geminiConfigured={geminiConfigured} speakReplies={speakReplies} speechLanguage={speechLanguage} themeId={themeId} systemPrompt={systemPrompt} onSystemPromptChange={setSystemPrompt} onThemeChange={setThemeId} onSpeakReplies={setSpeakReplies} onSpeechLanguage={setSpeechLanguage} />;
+        return <SettingsPanel connected={backendStatus === "online"} historyDatabaseConnected={historyDatabaseConnected} geminiConfigured={geminiConfigured} speakReplies={speakReplies} themeId={themeId} systemPrompt={systemPrompt} onSystemPromptChange={setSystemPrompt} onThemeChange={setThemeId} onSpeakReplies={setSpeakReplies} />;
     }
   };
 
@@ -440,7 +431,6 @@ export default function Home() {
             visible={activeFeature === "home"}
             connected={backendStatus === "online"}
             geminiConfigured={geminiConfigured}
-            speechLanguage={speechLanguage}
             speakReplies={speakReplies}
             systemPrompt={systemPrompt}
             conversationEpoch={conversationEpoch}

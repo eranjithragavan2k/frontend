@@ -21,7 +21,6 @@ interface Props {
   connected: boolean;
   geminiConfigured: boolean;
   conversationEpoch: number;
-  speechLanguage: string;
   speakReplies: boolean;
   systemPrompt: string;
   draft: string;
@@ -60,6 +59,10 @@ function removeWakeWord(value: string): string {
   return value
     .replace(/^(?:(?:hey|okay)\s+)?friday\b[\s,.:!-]*/i, "")
     .trim();
+}
+
+function speechLocale(text: string): string {
+  return /[\u0B80-\u0BFF]/u.test(text) ? "ta-IN" : "en-IN";
 }
 
 function mergeTranscript(current: string, update: string): string {
@@ -113,7 +116,6 @@ export default function VoiceConsole({
   connected,
   geminiConfigured,
   conversationEpoch,
-  speechLanguage,
   speakReplies,
   systemPrompt,
   draft: command,
@@ -144,7 +146,6 @@ export default function VoiceConsole({
   const muteGainRef = useRef<GainNode | null>(null);
   const playbackTimeRef = useRef(0);
   const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>());
-  const bargeInFramesRef = useRef(0);
   const assistantOutputActiveRef = useRef(false);
   const transcriptMessageIdsRef = useRef<Record<"user" | "assistant", string | null>>({
     user: null,
@@ -349,8 +350,6 @@ export default function VoiceConsole({
         assistantOutputActiveRef.current = true;
         const started = speak(
           message.text,
-          speechLanguage,
-          undefined,
           () => {
             assistantOutputActiveRef.current = false;
           },
@@ -406,7 +405,6 @@ export default function VoiceConsole({
   }, [
     onNewThread,
     onUserInput,
-    speechLanguage,
     stopAssistantPlayback,
     stopLiveAudio,
   ]);
@@ -598,9 +596,9 @@ export default function VoiceConsole({
       const audioStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
+          echoCancellation: { ideal: true },
+          noiseSuppression: { ideal: true },
+          autoGainControl: { ideal: true },
         },
       });
       stream = audioStream;
@@ -625,6 +623,30 @@ export default function VoiceConsole({
       processor = audioProcessor;
       muteGain = audioMuteGain;
       audioMuteGain.gain.value = 0;
+      const preRollFrames: ArrayBuffer[] = [];
+      const vadStartFrames = 2;
+      const vadHangoverFrames = 6;
+      let noiseFloor = 0.003;
+      let speechCandidateFrames = 0;
+      let silenceFrames = 0;
+      let speechActive = false;
+
+      const sendAudio = (audio: ArrayBuffer) => {
+        const activeSocket = liveSocketRef.current;
+        if (
+          attempt !== startAttemptRef.current ||
+          !activeSocket ||
+          activeSocket.readyState !== WebSocket.OPEN
+        ) return;
+        try {
+          activeSocket.send(audio);
+        } catch {
+          setError("Could not send microphone audio to FRIDAY.");
+          stopLiveAudio();
+          setVoiceStatus("error");
+        }
+      };
+
       audioProcessor.onaudioprocess = (event) => {
         const activeSocket = liveSocketRef.current;
         if (
@@ -636,25 +658,54 @@ export default function VoiceConsole({
         let energy = 0;
         for (const sample of input) energy += sample * sample;
         const rms = Math.sqrt(energy / input.length);
-        bargeInFramesRef.current = rms >= 0.035 ? bargeInFramesRef.current + 1 : 0;
-        if (bargeInFramesRef.current >= 2) {
-          bargeInFramesRef.current = 0;
-          if (assistantOutputActiveRef.current || playbackSourcesRef.current.size > 0) {
-            stopAssistantPlayback();
-          }
-          window.speechSynthesis?.cancel();
-          onBargeIn();
-          setVoiceStatus("listening");
-        }
         const pcm = encodePcm16(input, audioContext.sampleRate);
-        if (pcm.byteLength > 0) {
-          try {
-            activeSocket.send(pcm);
-          } catch {
-            setError("Could not send microphone audio to FRIDAY.");
-            stopLiveAudio();
-            setVoiceStatus("error");
+        if (pcm.byteLength === 0) return;
+
+        const threshold = Math.max(0.01, noiseFloor * 2.5);
+        const voiceDetected = rms >= threshold;
+        const silence = new ArrayBuffer(pcm.byteLength);
+        if (!speechActive) {
+          preRollFrames.push(pcm);
+          if (preRollFrames.length > 2) preRollFrames.shift();
+
+          if (voiceDetected) {
+            speechCandidateFrames += 1;
+            if (speechCandidateFrames >= vadStartFrames) {
+              speechActive = true;
+              silenceFrames = 0;
+              preRollFrames.forEach(sendAudio);
+              preRollFrames.length = 0;
+              if (assistantOutputActiveRef.current || playbackSourcesRef.current.size > 0) {
+                stopAssistantPlayback();
+              }
+              window.speechSynthesis?.cancel();
+              onBargeIn();
+              setVoiceStatus("listening");
+            } else {
+              sendAudio(silence);
+            }
+          } else {
+            speechCandidateFrames = 0;
+            noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+            sendAudio(silence);
           }
+          return;
+        }
+
+        if (voiceDetected) {
+          silenceFrames = 0;
+          sendAudio(pcm);
+          return;
+        }
+
+        silenceFrames += 1;
+        sendAudio(silence);
+        if (silenceFrames >= vadHangoverFrames) {
+          speechActive = false;
+          speechCandidateFrames = 0;
+          silenceFrames = 0;
+          preRollFrames.length = 0;
+          noiseFloor = noiseFloor * 0.95 + rms * 0.05;
         }
       };
       source.connect(audioProcessor);
@@ -666,7 +717,6 @@ export default function VoiceConsole({
       processorRef.current = audioProcessor;
       muteGainRef.current = audioMuteGain;
       suppressAssistantOutputRef.current = false;
-      bargeInFramesRef.current = 0;
       setVoiceSessionActive(true);
       setVoiceStatus("listening");
     } catch (startError) {
@@ -783,7 +833,7 @@ export default function VoiceConsole({
         };
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
         if (clearDraftOnSuccess) setCommand("");
-        if (speakReplies) speak(reply, speechLanguage);
+        if (speakReplies) speak(reply);
         setVoiceStatus("ready");
       } catch (radioError) {
         setError(radioError instanceof Error ? radioError.message : `Could not change ${radio} state.`);
@@ -811,7 +861,7 @@ export default function VoiceConsole({
         };
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
         if (clearDraftOnSuccess) setCommand("");
-        if (speakReplies) speak(reply, speechLanguage);
+        if (speakReplies) speak(reply);
         setVoiceStatus("ready");
       } catch (connectError) {
         setError(connectError instanceof Error ? connectError.message : `Could not connect to that ${kind} device.`);
@@ -868,7 +918,7 @@ export default function VoiceConsole({
           : [...previous, assistantMessage].slice(-40)
       ));
       setVoiceStatus("ready");
-      if (speakReplies) speak(result.reply, speechLanguage);
+      if (speakReplies) speak(result.reply);
     } catch (sendError) {
       if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (activeRequestRef.current === request) activeRequestRef.current = null;
@@ -896,7 +946,6 @@ export default function VoiceConsole({
     registerGenerationAbort,
     setCommand,
     speakReplies,
-    speechLanguage,
   ]);
 
   useEffect(() => {
@@ -1179,14 +1228,13 @@ export default function VoiceConsole({
 
 function speak(
   text: string,
-  language: string,
   onStart?: () => void,
   onEnd?: () => void,
 ): boolean {
   if (!("speechSynthesis" in window)) return false;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = language;
+  utterance.lang = speechLocale(text);
   utterance.onstart = onStart ?? null;
   utterance.onend = onEnd ?? null;
   utterance.onerror = onEnd ?? null;

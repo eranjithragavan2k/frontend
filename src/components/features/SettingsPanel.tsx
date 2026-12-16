@@ -18,24 +18,14 @@ interface Props {
   historyDatabaseConnected: boolean;
   geminiConfigured: boolean;
   speakReplies: boolean;
-  speechLanguage: string;
   themeId: string;
   systemPrompt: string;
   onThemeChange: (themeId: string) => void;
   onSystemPromptChange: (systemPrompt: string) => void;
   onSpeakReplies: (enabled: boolean) => void;
-  onSpeechLanguage: (language: string) => void;
 }
 
-const languages = [
-  ["en-US", "English (United States)"],
-  ["en-GB", "English (United Kingdom)"],
-  ["en-IN", "English (India)"],
-  ["hi-IN", "Hindi"],
-  ["ta-IN", "Tamil"],
-] as const;
-
-export default function SettingsPanel({ connected, historyDatabaseConnected, geminiConfigured, speakReplies, speechLanguage, themeId, systemPrompt, onThemeChange, onSystemPromptChange, onSpeakReplies, onSpeechLanguage }: Props) {
+export default function SettingsPanel({ connected, historyDatabaseConnected, geminiConfigured, speakReplies, themeId, systemPrompt, onThemeChange, onSystemPromptChange, onSpeakReplies }: Props) {
   const [checkingGemini, setCheckingGemini] = useState(false);
   const [geminiCheck, setGeminiCheck] = useState("");
   const [geminiError, setGeminiError] = useState("");
@@ -228,9 +218,6 @@ export default function SettingsPanel({ connected, historyDatabaseConnected, gem
         <article className="settings-card">
           <div className="settings-card-title"><Icon name="volume" size={18} /><h2>Voice</h2></div>
           <label className="toggle-row"><span><strong>Speak replies</strong><small>Read FRIDAY’s replies aloud in your browser.</small></span><input type="checkbox" checked={speakReplies} onChange={(event) => onSpeakReplies(event.target.checked)} /></label>
-          <label className="field-label">Speech recognition language
-            <select value={speechLanguage} onChange={(event) => onSpeechLanguage(event.target.value)}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select>
-          </label>
         </article>
 
         <article className="settings-card">
