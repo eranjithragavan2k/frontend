@@ -65,6 +65,27 @@ function speechLocale(text: string): string {
   return /[\u0B80-\u0BFF]/u.test(text) ? "ta-IN" : "en-IN";
 }
 
+function speechText(text: string): string {
+  return text
+    .replace(/```[\w+-]*\s*[\s\S]*?(?:```|$)/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*(?:[-*+]\s+|\d{1,3}[.)]\s+)/gm, "")
+    .replace(/^\s*(?:\|?[\s:|-]+\|?)\s*$/gm, "")
+    .replace(/\*\*/g, "")
+    .replace(/\*/g, "")
+    .replace(/__(.*?)__/gs, "$1")
+    .replace(/(^|[^\w])_([^_\n]+)_([^\w]|$)/g, "$1$2$3")
+    .replace(/~~(.*?)~~/gs, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\|/g, ", ")
+    .replace(/\s*\n+\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function mergeTranscript(current: string, update: string): string {
   if (update.startsWith(current)) return update;
   if (current.startsWith(update)) return current;
@@ -1235,8 +1256,10 @@ function speak(
 ): boolean {
   if (!("speechSynthesis" in window)) return false;
   window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = speechLocale(text);
+  const spokenText = speechText(text);
+  if (!spokenText) return false;
+  const utterance = new SpeechSynthesisUtterance(spokenText);
+  utterance.lang = speechLocale(spokenText);
   utterance.onstart = onStart ?? null;
   utterance.onend = onEnd ?? null;
   utterance.onerror = onEnd ?? null;
