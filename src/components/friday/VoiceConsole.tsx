@@ -151,8 +151,7 @@ export default function VoiceConsole({
   });
   const startAttemptRef = useRef(0);
   const sessionIdleTimerRef = useRef<number | null>(null);
-  const rotateLiveSessionRef = useRef<() => void>(() => {});
-  const awaitingNewLiveThreadRef = useRef(false);
+  const resetChatStateOnNextInputRef = useRef(false);
   const conversationEpochRef = useRef(conversationEpoch);
   const activeRequestRef = useRef<AbortController | null>(null);
   const requestSequenceRef = useRef(0);
@@ -233,7 +232,7 @@ export default function VoiceConsole({
     transcriptMessageIdsRef.current = { user: null, assistant: null };
     assistantOutputActiveRef.current = false;
     suppressAssistantOutputRef.current = false;
-    awaitingNewLiveThreadRef.current = false;
+    resetChatStateOnNextInputRef.current = false;
   }, []);
 
   const stopAssistantPlayback = useCallback(() => {
@@ -317,11 +316,11 @@ export default function VoiceConsole({
         window.clearTimeout(sessionIdleTimerRef.current);
         sessionIdleTimerRef.current = null;
       }
-      if (awaitingNewLiveThreadRef.current) {
+      if (resetChatStateOnNextInputRef.current) {
         setMessages([]);
         setInteractionId(null);
         transcriptMessageIdsRef.current = { user: null, assistant: null };
-        awaitingNewLiveThreadRef.current = false;
+        resetChatStateOnNextInputRef.current = false;
       }
       if (message.finished) onUserInput();
     }
@@ -342,14 +341,18 @@ export default function VoiceConsole({
     });
     if (message.finished) {
       transcriptMessageIdsRef.current[role] = null;
-      if (role === "user") {
+      if (role === "assistant") {
         sessionIdleTimerRef.current = window.setTimeout(() => {
           sessionIdleTimerRef.current = null;
-          if (liveSocketRef.current) rotateLiveSessionRef.current();
+          if (!liveSocketRef.current) return;
+          resetChatStateOnNextInputRef.current = true;
+          transcriptMessageIdsRef.current = { user: null, assistant: null };
+          setInteractionId(null);
+          onNewThread();
         }, THREAD_IDLE_THRESHOLD_MS);
       }
     }
-  }, [onUserInput, stopAssistantPlayback, stopLiveAudio]);
+  }, [onNewThread, onUserInput, stopAssistantPlayback, stopLiveAudio]);
 
   const connectLiveAudioSocket = useCallback(async (attempt: number) => {
     const ticket = await createWebSocketTicket();
@@ -485,9 +488,9 @@ export default function VoiceConsole({
       const nextSocket = await connectLiveAudioSocket(attempt);
       if (!nextSocket || attempt !== startAttemptRef.current) return;
       if (oldSocket !== nextSocket && oldSocket.readyState < WebSocket.CLOSING) {
-        oldSocket.close(1000, "Starting a new conversation after inactivity");
+        oldSocket.close(1000, "Starting a new chat");
       }
-      awaitingNewLiveThreadRef.current = true;
+      resetChatStateOnNextInputRef.current = true;
       transcriptMessageIdsRef.current = { user: null, assistant: null };
       setInteractionId(null);
       onNewThread();
@@ -502,12 +505,6 @@ export default function VoiceConsole({
       setVoiceStatus("error");
     }
   }, [connectLiveAudioSocket, onNewThread, stopLiveAudio]);
-  useEffect(() => {
-    rotateLiveSessionRef.current = () => {
-      void rotateLiveAudioSession();
-    };
-  }, [rotateLiveAudioSession]);
-
   const startLiveAudio = async () => {
     if (!connected) {
       setError("The FRIDAY backend is offline. Start it before using live audio.");
