@@ -65,7 +65,7 @@ export default function Home() {
   const [draft, setDraft] = usePersistentDraft(
     `friday-chat-draft:${currentUser?.id ?? "guest"}`,
   );
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
   const [speakReplies, setSpeakReplies] = useState(false);
@@ -81,7 +81,7 @@ export default function Home() {
     let active = true;
     const handleAuthExpired = () => {
       setCurrentUser(null);
-      setSelectedFile(null);
+      setSelectedFiles([]);
       conversationRef.current = { lastInputAt: null };
       setAuthChecking(false);
       setActiveFeature("home");
@@ -214,7 +214,7 @@ export default function Home() {
       message: string,
       _previousInteractionId: string | null,
       signal?: AbortSignal,
-      file?: File | null,
+      file?: File | File[] | null,
     ): Promise<ChatResponse> => {
       const now = Date.now();
       const session = conversationRef.current;
@@ -314,7 +314,7 @@ export default function Home() {
   }, [navigationHistory]);
   const handleAuthenticated = useCallback((user: AuthUser) => {
     setCurrentUser(user);
-    setSelectedFile(null);
+    setSelectedFiles([]);
     conversationRef.current = { lastInputAt: null };
     setAuthChecking(false);
     setAuthError("");
@@ -324,7 +324,7 @@ export default function Home() {
     try {
       await logoutAccount();
       setCurrentUser(null);
-      setSelectedFile(null);
+      setSelectedFiles([]);
       conversationRef.current = { lastInputAt: null };
       setActiveFeature("home");
       setAuthError("");
@@ -351,7 +351,7 @@ export default function Home() {
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":
-        return <FileUploadPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} selectedFile={selectedFile} onFileChange={setSelectedFile} onSend={handleSend} />;
+        return <FileUploadPanel connected={backendStatus === "online"} geminiConfigured={geminiConfigured} selectedFiles={selectedFiles} onFilesChange={setSelectedFiles} onSend={handleSend} />;
       case "reminders":
         return <RemindersPanel />;
       case "system":

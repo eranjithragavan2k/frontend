@@ -131,6 +131,7 @@ export default function VoiceConsole({
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("ready");
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [error, setError] = useState("");
+  const [voiceNotice, setVoiceNotice] = useState("");
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -156,11 +157,15 @@ export default function VoiceConsole({
   const activeRequestRef = useRef<AbortController | null>(null);
   const requestSequenceRef = useRef(0);
   const suppressAssistantOutputRef = useRef(false);
+  const fallbackModeRef = useRef(false);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
   const messageSequenceRef = useRef(0);
   const hasConversation = messages.length > 0 || voiceStatus === "processing";
-  const voiceModeActive = voiceStatus === "connecting" || voiceSessionActive;
+  const voiceModeActive =
+    voiceStatus === "connecting" ||
+    voiceStatus === "listening" ||
+    voiceSessionActive;
 
   useEffect(() => {
     onVoiceModeChange(voiceModeActive);
@@ -232,7 +237,9 @@ export default function VoiceConsole({
     transcriptMessageIdsRef.current = { user: null, assistant: null };
     assistantOutputActiveRef.current = false;
     suppressAssistantOutputRef.current = false;
+    fallbackModeRef.current = false;
     resetChatStateOnNextInputRef.current = false;
+    setVoiceNotice("");
   }, []);
 
   const stopAssistantPlayback = useCallback(() => {
@@ -297,6 +304,34 @@ export default function VoiceConsole({
       return;
     }
 
+    if (message.type === "fallback") {
+      fallbackModeRef.current = true;
+      setVoiceNotice(message.message || "Switched to turn-based voice fallback.");
+      const partialAssistantId = transcriptMessageIdsRef.current.assistant;
+      if (partialAssistantId) {
+        setMessages((previous) => previous.filter((item) => item.id !== partialAssistantId));
+        transcriptMessageIdsRef.current.assistant = null;
+      }
+      setVoiceStatus("listening");
+      return;
+    }
+
+    if (message.type === "processing") {
+      setVoiceStatus("processing");
+      return;
+    }
+
+    if (message.type === "listening") {
+      setVoiceStatus("listening");
+      return;
+    }
+
+    if (message.type === "turn_error") {
+      setError(message.message || "The fallback voice turn could not be completed.");
+      setVoiceStatus("listening");
+      return;
+    }
+
     if (
       message.type !== "transcript" ||
       (message.role !== "user" && message.role !== "assistant") ||
@@ -309,9 +344,24 @@ export default function VoiceConsole({
     if (role === "assistant" && suppressAssistantOutputRef.current) return;
     if (role === "assistant") {
       assistantOutputActiveRef.current = !message.finished;
+      if (message.finished && fallbackModeRef.current) {
+        assistantOutputActiveRef.current = true;
+        const started = speak(
+          message.text,
+          speechLanguage,
+          undefined,
+          () => {
+            assistantOutputActiveRef.current = false;
+          },
+        );
+        if (!started) assistantOutputActiveRef.current = false;
+      }
     }
     if (role === "user") {
-      if (message.finished) suppressAssistantOutputRef.current = false;
+      if (message.finished) {
+        suppressAssistantOutputRef.current = false;
+        setError("");
+      }
       if (sessionIdleTimerRef.current !== null) {
         window.clearTimeout(sessionIdleTimerRef.current);
         sessionIdleTimerRef.current = null;
@@ -352,7 +402,13 @@ export default function VoiceConsole({
         }, THREAD_IDLE_THRESHOLD_MS);
       }
     }
-  }, [onNewThread, onUserInput, stopAssistantPlayback, stopLiveAudio]);
+  }, [
+    onNewThread,
+    onUserInput,
+    speechLanguage,
+    stopAssistantPlayback,
+    stopLiveAudio,
+  ]);
 
   const connectLiveAudioSocket = useCallback(async (attempt: number) => {
     const ticket = await createWebSocketTicket();
@@ -474,6 +530,8 @@ export default function VoiceConsole({
     const oldSocket = liveSocketRef.current;
     if (!oldSocket || !audioContextRef.current) return;
     const attempt = startAttemptRef.current;
+    fallbackModeRef.current = false;
+    setVoiceNotice("");
     for (const source of playbackSourcesRef.current) {
       try {
         source.stop();
@@ -527,7 +585,9 @@ export default function VoiceConsole({
     let context: AudioContext | undefined;
     let processor: ScriptProcessorNode | undefined;
     let muteGain: GainNode | undefined;
+    fallbackModeRef.current = false;
     setError("");
+    setVoiceNotice("");
     setVoiceStatus("connecting");
 
     try {
@@ -621,7 +681,7 @@ export default function VoiceConsole({
   };
 
   const toggleMicrophone = () => {
-    if (voiceStatus === "listening" || voiceStatus === "connecting") {
+    if (voiceModeActive) {
       stopLiveAudio();
       window.speechSynthesis?.cancel();
       setError("");
@@ -877,6 +937,7 @@ export default function VoiceConsole({
 
   const startNewChat = () => {
     window.speechSynthesis?.cancel();
+    setVoiceNotice("");
     const liveAudioActive = liveSocketRef.current !== null;
     if (liveAudioActive) {
       if (sessionIdleTimerRef.current !== null) {
@@ -1019,6 +1080,7 @@ export default function VoiceConsole({
             </div>
           )}
           {error && <p className="console-error" role="alert">{error}</p>}
+          {voiceNotice && <p className="console-edit-note" role="status">{voiceNotice}</p>}
           {editingMessageId && (
             <p className="console-edit-note" role="status">
               Regenerating replaces this reply and removes later messages in the current chat.
@@ -1062,17 +1124,17 @@ export default function VoiceConsole({
         )}
         <button
           type="button"
-          className={`command-mic ${voiceStatus === "listening" ? "is-listening" : ""}`}
+          className={`command-mic ${voiceModeActive && voiceStatus !== "processing" ? "is-listening" : ""}`}
           onClick={toggleMicrophone}
-          aria-label={voiceStatus === "listening" || voiceStatus === "connecting" ? "Stop live audio" : "Start live audio"}
-          aria-pressed={voiceStatus === "listening" || voiceStatus === "connecting"}
-          title={voiceStatus === "listening" || voiceStatus === "connecting" ? "Stop live audio" : "Start live audio"}
+          aria-label={voiceModeActive ? "Stop live audio" : "Start live audio"}
+          aria-pressed={voiceModeActive}
+          title={voiceModeActive ? "Stop live audio" : "Start live audio"}
           disabled={
-            (voiceStatus === "processing" && !requestAbortable) ||
+            (voiceStatus === "processing" && !requestAbortable && !voiceModeActive) ||
             editingMessageId !== null
           }
         >
-          <Icon name={voiceStatus === "listening" || voiceStatus === "connecting" ? "close" : "mic"} size={18} />
+          <Icon name={voiceModeActive ? "close" : "mic"} size={18} />
         </button>
         {voiceStatus === "listening" && (
           <div className="command-listening-indicator" role="status" aria-label="Listening">
@@ -1114,10 +1176,19 @@ export default function VoiceConsole({
   );
 }
 
-function speak(text: string, language: string) {
-  if (!("speechSynthesis" in window)) return;
+function speak(
+  text: string,
+  language: string,
+  onStart?: () => void,
+  onEnd?: () => void,
+): boolean {
+  if (!("speechSynthesis" in window)) return false;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = language;
+  utterance.onstart = onStart ?? null;
+  utterance.onend = onEnd ?? null;
+  utterance.onerror = onEnd ?? null;
   window.speechSynthesis.speak(utterance);
+  return true;
 }

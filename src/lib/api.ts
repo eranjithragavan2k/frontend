@@ -100,6 +100,7 @@ export type StudyQuestionType = "mcq" | "short_text" | "long_text";
 
 export interface StudyQuestion {
   type: StudyQuestionType;
+  marks: number;
   question: string;
   options: string[];
   correct_answer: string;
@@ -114,6 +115,8 @@ export interface StudyMediaImage {
 
 export interface FileStudyResponse {
   filename: string;
+  filenames: string[];
+  marks: number;
   key_topics: string[];
   questions: StudyQuestion[];
   youtube_videos: Array<{ url: string; title: string }>;
@@ -688,21 +691,23 @@ export async function previewFileContent(
 }
 
 export async function analyzeFile(
-  file: File,
+  files: File | File[],
   message: string,
   previousInteractionId: string | null,
   systemPrompt?: string,
   signal?: AbortSignal,
-): Promise<ChatResponse & { filename: string }> {
+): Promise<ChatResponse & { filename: string; filenames: string[] }> {
   const form = new FormData();
-  form.append("file", file);
+  for (const file of Array.isArray(files) ? files : [files]) {
+    form.append("files", file);
+  }
   form.append("message", message);
   if (previousInteractionId) {
     form.append("previous_interaction_id", previousInteractionId);
   }
   if (systemPrompt) form.append("system_prompt", systemPrompt);
 
-  return apiRequest<ChatResponse & { filename: string }>(
+  return apiRequest<ChatResponse & { filename: string; filenames: string[] }>(
     "/api/files/analyze",
     {
       method: "POST",
@@ -714,17 +719,17 @@ export async function analyzeFile(
 }
 
 export async function createFileStudy(
-  file: File,
-  minimum: number,
-  maximum: number,
+  files: File[],
+  marks: number,
   questionTypes: StudyQuestionType[],
   depth: string,
   signal?: AbortSignal,
 ): Promise<FileStudyResponse> {
   const form = new FormData();
-  form.append("file", file);
-  form.append("minimum", String(minimum));
-  form.append("maximum", String(maximum));
+  for (const file of files) {
+    form.append("files", file);
+  }
+  form.append("marks", String(marks));
   form.append("question_types", questionTypes.join(","));
   form.append("depth", depth);
   return apiRequest(
