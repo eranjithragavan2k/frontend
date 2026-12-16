@@ -289,6 +289,7 @@ export default function VoiceConsole({
       text?: string;
       finished?: boolean;
       message?: string;
+      mode?: string;
     };
 
     if (message.type === "interrupted") {
@@ -305,7 +306,7 @@ export default function VoiceConsole({
     }
 
     if (message.type === "fallback") {
-      fallbackModeRef.current = true;
+      fallbackModeRef.current = message.mode !== "live";
       setVoiceNotice(message.message || "Switched to turn-based voice fallback.");
       const partialAssistantId = transcriptMessageIdsRef.current.assistant;
       if (partialAssistantId) {
