@@ -94,7 +94,6 @@ export interface ChatResponse {
   history_saved?: boolean;
   new_thread?: boolean;
   navigation_url?: string;
-  image_data_url?: string;
 }
 
 export type StudyQuestionType = "mcq" | "short_text" | "long_text";
@@ -125,11 +124,6 @@ export interface FileStudyResponse {
 export interface AssessmentGrade {
   correct: boolean;
   feedback: string;
-}
-
-export function extractImagePrompt(message: string): string | null {
-  const match = message.match(/\bcreate a new image\b([\s\S]*)/i);
-  return match?.[1].trim().replace(/^[\s:,-]+/, "").trim() ?? null;
 }
 
 export interface RadioStatus {
@@ -685,29 +679,6 @@ export async function analyzeFile(
     },
     180_000,
   );
-}
-
-export async function generateImage(
-  prompt: string,
-  signal?: AbortSignal,
-): Promise<{ image_data_url: string }> {
-  const result = await apiRequest<{ image_data_url?: unknown }>(
-    "/api/images/generate",
-    {
-      method: "POST",
-      body: JSON.stringify({ prompt }),
-      signal,
-    },
-    180_000,
-  );
-  const imageDataUrl = result?.image_data_url;
-  if (
-    typeof imageDataUrl !== "string" ||
-    !/^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/]+={0,2}$/i.test(imageDataUrl)
-  ) {
-    throw new Error("The image service returned no usable image. Please try again.");
-  }
-  return { image_data_url: imageDataUrl };
 }
 
 export async function createFileStudy(

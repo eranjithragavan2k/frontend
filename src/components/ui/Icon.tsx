@@ -21,7 +21,6 @@ export type IconName =
   | "hardDrive"
   | "heart"
   | "history"
-  | "image"
   | "memory"
   | "menu"
   | "message"

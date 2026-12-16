@@ -235,13 +235,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .file-analysis-controls textarea:focus { border-color: rgba(34, 211, 238, .5); }
 .file-analysis-result { margin-top: 22px; padding: 18px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .7), rgba(6, 21, 48, .78)); color: #c6d8ed; }
 .file-analysis-result h2 { margin: 0 0 10px; color: #e3effd; font-size: 15px; }
-.image-generation-form { display: grid; justify-items: start; gap: 12px; padding: 18px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .7), rgba(6, 21, 48, .78)); }
-.image-generation-form .field-label { width: 100%; }
-.image-generation-prompt { width: 100%; min-height: 100px; resize: vertical; padding: 12px; border: 1px solid rgba(107, 161, 207, .17); border-radius: 9px; outline: none; background: rgba(3, 15, 35, .48); color: var(--text); font-size: 13px; line-height: 1.6; }
-.image-generation-form .feature-action { margin: 0; }
-.generated-image-result { display: grid; gap: 10px; margin: 20px 0 0; padding: 14px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: rgba(6, 21, 48, .68); color: #b9cbe0; font-size: 12px; line-height: 1.6; }
-.generated-image-result img, .generated-image-inline { display: block; width: min(100%, 720px); height: auto; max-height: 620px; border-radius: 10px; object-fit: contain; background: rgba(2, 13, 32, .5); }
-.generated-image-inline { margin-top: 10px; }
 .assessment-builder, .assessment-result { margin-top: 22px; padding: 19px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .58), rgba(6, 21, 48, .72)); color: #b9cbe0; }
 .assessment-builder h2, .assessment-result h2 { margin: 8px 0; color: #e3effd; font-size: 17px; }
 .assessment-description { margin: 0; color: #8ca4bf; font-size: 12px; line-height: 1.6; }

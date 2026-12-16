@@ -51,7 +51,6 @@ interface ConsoleMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  imageDataUrl?: string;
   editable?: boolean;
   previousInteractionId?: string | null;
   link?: { href: string; label: string };
@@ -284,35 +283,7 @@ export default function VoiceConsole({
       text?: string;
       finished?: boolean;
       message?: string;
-      data_url?: string;
-      prompt?: string;
     };
-
-    if (message.type === "image_generating") {
-      setError("");
-      setVoiceStatus("processing");
-      return;
-    }
-
-    if (message.type === "image_error") {
-      setError(message.message || "Image generation failed.");
-      setVoiceStatus("listening");
-      return;
-    }
-
-    if (message.type === "image") {
-      if (message.data_url) {
-        const assistantMessage: ConsoleMessage = {
-          id: `image-${++messageSequenceRef.current}`,
-          role: "assistant",
-          content: message.prompt ? `Generated image: ${message.prompt}` : "Generated image.",
-          imageDataUrl: message.data_url,
-        };
-        setMessages((previous) => [...previous, assistantMessage].slice(-40));
-      }
-      setVoiceStatus("listening");
-      return;
-    }
 
     if (message.type === "interrupted") {
       stopAssistantPlayback();
@@ -1028,16 +999,6 @@ export default function VoiceConsole({
                   {message.role === "assistant" ? (
                     <>
                       <FormattedResponse content={message.content} />
-                      {message.imageDataUrl && (
-                        <Image
-                          className="generated-image-inline"
-                          src={message.imageDataUrl}
-                          alt={message.content}
-                          width={1024}
-                          height={1024}
-                          unoptimized
-                        />
-                      )}
                       {message.link && (
                         <a
                           className="console-navigation-link"
