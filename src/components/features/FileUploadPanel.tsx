@@ -8,8 +8,6 @@ import Icon from "@/components/ui/Icon";
 import {
   createFileStudy,
   gradeAssessment,
-  previewFileContent,
-  type ChatResponse,
   type FileStudyResponse,
   type StudyQuestionType,
 } from "@/lib/api";
@@ -26,9 +24,6 @@ function getYouTubeEmbedUrl(value: string): string | null {
       videoId = url.pathname.split("/").filter(Boolean)[0] ?? null;
     } else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname)) {
       videoId = url.searchParams.get("v");
-      if (!videoId && url.pathname.startsWith("/embed/")) {
-        videoId = url.pathname.split("/")[2] ?? null;
-      }
     }
     return videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)
       ? `https://www.youtube-nocookie.com/embed/${videoId}`
@@ -40,30 +35,21 @@ function getYouTubeEmbedUrl(value: string): string | null {
 
 interface Props {
   connected: boolean;
-  geminiConfigured: boolean;
   selectedFiles: File[];
   onFilesChange: (files: File[]) => void;
-  onSend: (
-    message: string,
-    previousInteractionId: string | null,
-    signal?: AbortSignal,
-    file?: File | File[] | null,
-  ) => Promise<ChatResponse>;
+  systemPrompt: string;
 }
 
 export default function FileUploadPanel({
   connected,
-  geminiConfigured,
   selectedFiles,
   onFilesChange,
-  onSend,
+  systemPrompt,
 }: Props) {
   const [analysisPrompt, setAnalysisPrompt] = useState(DEFAULT_SUMMARIZATION_PROMPT);
-  const [response, setResponse] = useState<ChatResponse | null>(null);
-  const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
-  const [filePreviewUrls, setFilePreviewUrls] = useState<Map<File, string>>(new Map());
-  const [marks, setMarks] = useState(1);
+  const [minimum, setMinimum] = useState(5);
+  const [maximum, setMaximum] = useState(10);
   const [questionTypes, setQuestionTypes] = useState<StudyQuestionType[]>(["mcq"]);
   const [depth, setDepth] = useState("intermediate");
   const [study, setStudy] = useState<FileStudyResponse | null>(null);
@@ -71,41 +57,32 @@ export default function FileUploadPanel({
   const [grades, setGrades] = useState<Array<{ correct: boolean; feedback: string }> | null>(null);
   const [score, setScore] = useState<number | null>(null);
   const [studyError, setStudyError] = useState("");
-  const [creatingStudy, setCreatingStudy] = useState(false);
   const [grading, setGrading] = useState(false);
-  const [fileViewer, setFileViewer] = useState<{
-    file: File;
-    content?: string;
-    url?: string;
-    loading: boolean;
-    error?: string;
-  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const filePreviewUrlsRef = useRef<Map<File, string>>(new Map());
+  const [filePreviewUrls, setFilePreviewUrls] = useState<Map<File, string>>(new Map());
 
   useEffect(() => {
-    const urls = new Map<File, string>();
-    for (const file of selectedFiles) {
-      if (file.type.startsWith("image/")) {
-        urls.set(file, URL.createObjectURL(file));
-      }
-    }
-    setFilePreviewUrls(urls);
     return () => {
-      for (const url of urls.values()) URL.revokeObjectURL(url);
+      for (const url of filePreviewUrlsRef.current.values()) URL.revokeObjectURL(url);
     };
-  }, [selectedFiles]);
-
-  useEffect(() => {
-    const url = fileViewer?.url;
-    if (!url) return;
-    return () => URL.revokeObjectURL(url);
-  }, [fileViewer?.url]);
+  }, []);
 
   const updateSelectedFiles = (files: File[]) => {
+    const nextUrls = new Map(
+      [...filePreviewUrlsRef.current].filter(([file]) => files.includes(file)),
+    );
+    for (const file of files) {
+      if (file.type.startsWith("image/") && !nextUrls.has(file)) {
+        nextUrls.set(file, URL.createObjectURL(file));
+      }
+    }
+    for (const [file, url] of filePreviewUrlsRef.current) {
+      if (!files.includes(file)) URL.revokeObjectURL(url);
+    }
+    filePreviewUrlsRef.current = nextUrls;
+    setFilePreviewUrls(nextUrls);
     onFilesChange(files);
-    setFileViewer(null);
-    setResponse(null);
-    setError("");
     setStudy(null);
     setAnswers({});
     setGrades(null);
@@ -117,26 +94,26 @@ export default function FileUploadPanel({
 
   const submit = async () => {
     if (!selectedFiles.length || !analysisPrompt.trim() || sending) return;
+    if (!questionTypes.length) {
+      setStudyError("Select at least one question type.");
+      return;
+    }
+    if (
+      !Number.isInteger(minimum) ||
+      !Number.isInteger(maximum) ||
+      minimum < 1 ||
+      maximum > 30 ||
+      minimum > maximum
+    ) {
+      setStudyError("Choose a question range between 1 and 30, with minimum no greater than maximum.");
+      return;
+    }
+    if (selectedFiles.some((file) => file.size > 10 * 1024 * 1024)) {
+      setStudyError("Each file must be 10 MB or smaller.");
+      return;
+    }
 
     setSending(true);
-    setError("");
-    setResponse(null);
-    try {
-      const result = await onSend(analysisPrompt.trim(), null, undefined, selectedFiles);
-      setResponse(result);
-      onFilesChange([]);
-      setAnalysisPrompt(DEFAULT_SUMMARIZATION_PROMPT);
-    } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : "Could not analyze this file.");
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const createStudy = async () => {
-    if (!selectedFiles.length || (marks !== 1 && !questionTypes.length) || creatingStudy) return;
-
-    setCreatingStudy(true);
     setStudyError("");
     setStudy(null);
     setAnswers({});
@@ -145,19 +122,23 @@ export default function FileUploadPanel({
     try {
       const result = await createFileStudy(
         selectedFiles,
-        marks,
+        analysisPrompt.trim(),
+        minimum,
+        maximum,
         questionTypes,
         depth,
+        systemPrompt,
       );
+      updateSelectedFiles([]);
       setStudy(result);
-    } catch (studyRequestError) {
+    } catch (requestError) {
       setStudyError(
-        studyRequestError instanceof Error
-          ? studyRequestError.message
-          : "Could not create an assessment from this file.",
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not process the uploaded files.",
       );
     } finally {
-      setCreatingStudy(false);
+      setSending(false);
     }
   };
 
@@ -165,8 +146,6 @@ export default function FileUploadPanel({
     if (!study || grading || Object.keys(answers).length !== study.questions.length) return;
     setGrading(true);
     setStudyError("");
-    setGrades(null);
-    setScore(null);
     try {
       const result = await gradeAssessment(
         study.questions.map((question, index) => ({
@@ -176,18 +155,6 @@ export default function FileUploadPanel({
           response: answers[index] ?? "",
         })),
       );
-      if (
-        !Array.isArray(result.results) ||
-        result.results.length !== study.questions.length ||
-        result.results.some(
-          (item) =>
-            typeof item?.correct !== "boolean" ||
-            typeof item.feedback !== "string" ||
-            !item.feedback.trim(),
-        )
-      ) {
-        throw new Error("The grader returned an incomplete result. Please try again.");
-      }
       setGrades(result.results);
       const percentage = Math.round(
         (result.results.filter((item) => item.correct).length / study.questions.length) * 100,
@@ -232,26 +199,6 @@ export default function FileUploadPanel({
     ]);
   };
 
-  const openFilePreview = async (file: File) => {
-    setFileViewer({ file, loading: true });
-    try {
-      if (file.type.startsWith("image/") || file.type === "application/pdf") {
-        setFileViewer({ file, url: URL.createObjectURL(file), loading: false });
-      } else if ([".docx", ".pptx", ".xlsx"].some((extension) => file.name.toLowerCase().endsWith(extension))) {
-        const preview = await previewFileContent(file);
-        setFileViewer({ file, content: preview.content, loading: false });
-      } else {
-        setFileViewer({ file, content: await file.text(), loading: false });
-      }
-    } catch (previewError) {
-      setFileViewer({
-        file,
-        loading: false,
-        error: previewError instanceof Error ? previewError.message : "Could not preview this file.",
-      });
-    }
-  };
-
   const locked = score === 100;
   const answeredCount = study
     ? Object.values(answers).filter((answer) => answer.trim()).length
@@ -263,10 +210,10 @@ export default function FileUploadPanel({
       <h1>File Upload</h1>
       <p className="feature-intro">
         Ask questions, create summaries, mind maps, or MCQs from PDF, Office, text, and image files.
-        Multiple files are supported; file names, sizes, and extracted context are saved with the conversation.
+        Files are processed in memory and are not retained by the backend. Prompts and replies support English, Tamil, and Tanglish.
       </p>
 
-      <div className={`file-dropzone ${!connected ? "is-disabled" : ""}`}>
+      <div className={`file-dropzone ${selectedFiles.length ? "has-files" : ""} ${!connected ? "is-disabled" : ""}`}>
         <input
           ref={fileInputRef}
           type="file"
@@ -279,18 +226,22 @@ export default function FileUploadPanel({
             event.currentTarget.value = "";
           }}
         />
-        <button
-          type="button"
-          className="file-drop-icon-button"
-          aria-label="Add files to analyze"
-          title="Add files to analyze"
-          disabled={!connected || sending}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Icon name="upload" size={25} />
-        </button>
-        <strong>{selectedFiles.length ? `${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"} selected` : "Choose files from this device"}</strong>
-        <span>PDF, DOCX, PPTX, XLSX, text, or common image · select multiple files</span>
+        {!selectedFiles.length && (
+          <>
+            <button
+              type="button"
+              className="file-drop-icon-button"
+              aria-label="Add files to analyze"
+              title="Add files to analyze"
+              disabled={!connected || sending}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Icon name="upload" size={25} />
+            </button>
+            <strong>Choose files from this device</strong>
+            <span>PDF, DOCX, PPTX, XLSX, text, or common image · up to 10 MB per file</span>
+          </>
+        )}
       </div>
 
       {selectedFiles.length > 0 && (
@@ -300,13 +251,7 @@ export default function FileUploadPanel({
               const previewUrl = filePreviewUrls.get(file);
               return (
                 <div className="file-selected-item" key={`${file.name}:${file.size}:${file.lastModified}`}>
-                  <button
-                    type="button"
-                    className="file-selected-preview"
-                    title={`Open ${file.name}`}
-                    aria-label={`Preview ${file.name}`}
-                    onClick={() => void openFilePreview(file)}
-                  >
+                  <div className="file-selected-preview">
                     {previewUrl ? (
                       <Image
                         src={previewUrl}
@@ -319,40 +264,22 @@ export default function FileUploadPanel({
                       <span className="file-selected-icon"><Icon name="file" size={24} /></span>
                     )}
                     <span className="file-selected-name" title={file.name}>{file.name}</span>
-                  </button>
+                  </div>
                   <button
                     type="button"
                     className="file-remove-icon"
                     aria-label={`Remove ${file.name}`}
                     title={`Remove ${file.name}`}
-                    onClick={() => updateSelectedFiles(selectedFiles.filter((_, fileIndex) => fileIndex !== index))}
+                    disabled={sending}
+                    onClick={() => updateSelectedFiles(
+                      selectedFiles.filter((_, fileIndex) => fileIndex !== index),
+                    )}
                   >
                     <Icon name="close" size={14} />
                   </button>
                 </div>
               );
             })}
-          </div>
-          <div className="file-analysis-controls">
-            <textarea
-              value={analysisPrompt}
-              onChange={(event) => setAnalysisPrompt(event.target.value)}
-              rows={3}
-              placeholder="Summarize this document, create MCQs, make a mind map, or ask a question…"
-              disabled={sending}
-            />
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                className="primary-button px-3 py-2 text-sm disabled:opacity-40"
-                aria-label={sending ? "Processing file" : "Analyze files"}
-                title={sending ? "Processing file" : "Analyze files"}
-                disabled={!connected || !geminiConfigured || sending || !analysisPrompt.trim()}
-                onClick={() => void submit()}
-              >
-                {sending ? <Icon name="activity" size={17} /> : "Analyze files"}
-              </button>
-            </div>
           </div>
           <section className="assessment-builder" aria-labelledby="assessment-builder-title">
             <div className="feature-eyebrow">DYNAMIC ASSESSMENT</div>
@@ -373,28 +300,35 @@ export default function FileUploadPanel({
                       type="checkbox"
                       checked={questionTypes.includes(type)}
                       onChange={() => toggleQuestionType(type)}
-                      disabled={creatingStudy || marks === 1}
+                      disabled={sending}
                     />
                     {label}
                   </label>
                 ))}
               </fieldset>
-              <label className="field-label" htmlFor="assessment-marks">
-                Marks per question
-                <select
-                  id="assessment-marks"
-                  value={marks}
-                  onChange={(event) => {
-                    const selectedMarks = Number(event.target.value);
-                    setMarks(selectedMarks);
-                    if (selectedMarks === 1) setQuestionTypes(["mcq"]);
-                  }}
-                  disabled={creatingStudy}
-                >
-                  {[1, 2, 3, 5, 8, 12, 16].map((value) => (
-                    <option key={value} value={value}>{value} {value === 1 ? "mark" : "marks"}</option>
-                  ))}
-                </select>
+              <label className="field-label" htmlFor="assessment-minimum">
+                Minimum questions
+                <input
+                  id="assessment-minimum"
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={minimum}
+                  onChange={(event) => setMinimum(Number(event.target.value))}
+                  disabled={sending}
+                />
+              </label>
+              <label className="field-label" htmlFor="assessment-maximum">
+                Maximum questions
+                <input
+                  id="assessment-maximum"
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={maximum}
+                  onChange={(event) => setMaximum(Number(event.target.value))}
+                  disabled={sending}
+                />
               </label>
               <label className="field-label" htmlFor="assessment-depth">
                 Depth
@@ -402,7 +336,7 @@ export default function FileUploadPanel({
                   id="assessment-depth"
                   value={depth}
                   onChange={(event) => setDepth(event.target.value)}
-                  disabled={creatingStudy}
+                  disabled={sending}
                 >
                   <option value="beginner">Beginner</option>
                   <option value="intermediate">Intermediate</option>
@@ -410,37 +344,54 @@ export default function FileUploadPanel({
                 </select>
               </label>
             </div>
-            {marks === 1 && <p className="assessment-description">One-mark assessments automatically use multiple-choice questions and determine the question count from the content.</p>}
-            {marks !== 1 && !questionTypes.length && (
+            {!questionTypes.length && (
               <p className="feature-error">Select at least one question type.</p>
             )}
+          </section>
+          <div className="file-analysis-controls">
             <button
               type="button"
-              className="feature-action"
-              disabled={!connected || !geminiConfigured || creatingStudy || (marks !== 1 && !questionTypes.length)}
-              onClick={() => void createStudy()}
+              className="file-upload-inline-button"
+              aria-label="Add files"
+              title="Add files"
+              disabled={!connected || sending}
+              onClick={() => fileInputRef.current?.click()}
             >
-              <Icon name="sparkles" size={15} />
-              {creatingStudy ? "Processing file…" : "Create assessment"}
+              <Icon name="upload" size={18} />
             </button>
-          </section>
+            <textarea
+              value={analysisPrompt}
+              onChange={(event) => setAnalysisPrompt(event.target.value)}
+              rows={6}
+              maxLength={8_000}
+              placeholder="Summarize this document, create MCQs, make a mind map, or ask a question…"
+              aria-label="Document analysis request"
+              disabled={sending}
+            />
+            <button
+              type="button"
+              className={`file-send-button ${sending ? "is-sending" : ""}`}
+              aria-label={sending ? "Processing files" : "Send"}
+              title={sending ? "Processing files" : "Send"}
+              disabled={!connected || sending || !analysisPrompt.trim() || !questionTypes.length}
+              onClick={() => void submit()}
+            >
+              <Icon name={sending ? "activity" : "send"} size={17} />
+            </button>
+          </div>
         </>
       )}
 
       {!connected && <p className="feature-error">The backend is offline. Start it to analyze files.</p>}
-      {connected && !geminiConfigured && <p className="feature-error">Add GEMINI_API_KEY to enable file analysis.</p>}
-      {error && <p className="feature-error" role="alert">{error}</p>}
-      {response && (
-        <article className="file-analysis-result">
-          <h2>Analysis</h2>
-          <FormattedResponse content={response.reply} />
-        </article>
-      )}
       {studyError && <p className="feature-error" role="alert">{studyError}</p>}
-      {creatingStudy && <div className="empty-state" role="status">Processing file and preparing your assessment…</div>}
+      {sending && <div className="empty-state" role="status">Analyzing files and creating your assessment…</div>}
       {study && (
         <section className="assessment-result" aria-labelledby="assessment-title">
           <div className="feature-eyebrow">STUDY SET · {study.filenames.join(", ")}</div>
+          <article className="file-analysis-result">
+            <h2>Document analysis</h2>
+            <FormattedResponse content={study.analysis} />
+          </article>
           <h2 id="assessment-title">Assessment</h2>
           <div className="assessment-topics">
             {study.key_topics.map((topic) => <span key={topic}>{topic}</span>)}
@@ -459,7 +410,7 @@ export default function FileUploadPanel({
             {study.questions.map((question, index) => (
               <fieldset className="assessment-question" key={`${index}-${question.question}`} disabled={locked || grading}>
                 <legend>
-                  <span>Question {index + 1} · {question.type.replace("_", " ")} · {question.marks} mark{question.marks === 1 ? "" : "s"}</span>
+                  <span>Question {index + 1} · {question.type.replace("_", " ")}</span>
                   {question.question}
                 </legend>
                 {question.type === "mcq" ? (
@@ -521,7 +472,7 @@ export default function FileUploadPanel({
             <div className="assessment-media">
               {study.youtube_videos.length > 0 && (
                 <div>
-                  <h3>Curated YouTube videos</h3>
+                  <h3>Tamil YouTube recommendations</h3>
                   {study.youtube_videos.map((video) => {
                     const embedUrl = getYouTubeEmbedUrl(video.url);
                     return (
@@ -536,7 +487,9 @@ export default function FileUploadPanel({
                             allowFullScreen
                           />
                         )}
-                        <a href={video.url} target="_blank" rel="noreferrer">Open and play on YouTube</a>
+                        <a href={video.url} target="_blank" rel="noreferrer">
+                          Open and play on YouTube
+                        </a>
                       </article>
                     );
                   })}
@@ -565,45 +518,6 @@ export default function FileUploadPanel({
             </div>
           )}
         </section>
-      )}
-      {fileViewer && (
-        <div className="file-viewer-backdrop" role="presentation" onClick={() => {
-          setFileViewer(null);
-        }}>
-          <section
-            className="file-viewer-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="file-viewer-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <header>
-              <h2 id="file-viewer-title">{fileViewer.file.name}</h2>
-              <button
-                type="button"
-                aria-label="Close file preview"
-                onClick={() => setFileViewer(null)}
-              >
-                <Icon name="close" size={17} />
-              </button>
-            </header>
-            {fileViewer.loading && <p role="status">Loading preview…</p>}
-            {fileViewer.error && <p className="feature-error" role="alert">{fileViewer.error}</p>}
-            {fileViewer.url && fileViewer.file.type.startsWith("image/") && (
-              <Image
-                src={fileViewer.url}
-                alt={`Full preview of ${fileViewer.file.name}`}
-                width={1600}
-                height={1200}
-                unoptimized
-              />
-            )}
-            {fileViewer.url && fileViewer.file.type === "application/pdf" && (
-              <iframe src={fileViewer.url} title={`Full preview of ${fileViewer.file.name}`} />
-            )}
-            {fileViewer.content !== undefined && <pre>{fileViewer.content}</pre>}
-          </section>
-        </div>
       )}
     </section>
   );

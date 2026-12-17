@@ -4,8 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 
 import Icon from "@/components/ui/Icon";
 import FormattedResponse from "@/components/ui/FormattedResponse";
-import { deleteChatHistoryEntry } from "@/lib/api";
-import { loadChatHistory, type ChatHistoryEntry } from "@/lib/chatHistory";
+import { clearChatHistory, deleteChatHistoryEntry } from "@/lib/api";
+import {
+  clearLocalChatHistory,
+  loadChatHistory,
+  type ChatHistoryEntry,
+} from "@/lib/chatHistory";
 
 export default function HistoryPanel() {
   const [history, setHistory] = useState<ChatHistoryEntry[]>([]);
@@ -13,6 +17,7 @@ export default function HistoryPanel() {
   const [error, setError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deletingEntry, setDeletingEntry] = useState<string | null>(null);
+  const [clearingHistory, setClearingHistory] = useState(false);
 
   const refreshHistory = useCallback(async () => {
     setLoading(true);
@@ -47,6 +52,24 @@ export default function HistoryPanel() {
     }
   };
 
+  const clearAllHistory = async () => {
+    setClearingHistory(true);
+    setDeleteError("");
+    try {
+      await clearChatHistory();
+      setHistory([]);
+      clearLocalChatHistory();
+    } catch (clearFailure) {
+      setDeleteError(
+        clearFailure instanceof Error
+          ? clearFailure.message
+          : "Could not clear conversation history.",
+      );
+    } finally {
+      setClearingHistory(false);
+    }
+  };
+
   useEffect(() => {
     const timer = window.setTimeout(() => void refreshHistory(), 0);
     return () => window.clearTimeout(timer);
@@ -58,6 +81,16 @@ export default function HistoryPanel() {
       <p className="feature-intro">
         Your recent conversations are stored securely.
       </p>
+      <button
+        type="button"
+        className="history-clear-button"
+        disabled={loading || clearingHistory || deletingEntry !== null}
+        onClick={() => void clearAllHistory()}
+      >
+        <Icon name="trash" size={15} />
+        {clearingHistory ? "Clearing history…" : "Clear All History"}
+      </button>
+      {deleteError && <p className="history-delete-error" role="alert">{deleteError}</p>}
 
       {loading ? (
         <div className="empty-state">Loading history from MySQL…</div>
@@ -74,7 +107,6 @@ export default function HistoryPanel() {
         </div>
       ) : (
         <div className="history-sections">
-          {deleteError && <p className="history-delete-error" role="alert">{deleteError}</p>}
           {history.length > 0 && (
             <section aria-labelledby="chat-history-heading">
               <h2 className="history-section-title" id="chat-history-heading">Conversations</h2>

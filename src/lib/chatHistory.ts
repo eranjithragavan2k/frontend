@@ -12,6 +12,12 @@ const STORAGE_KEY = "friday-chat-history-v1";
 const MIGRATED_KEY = "friday-chat-history-migrated-to-mysql-v1";
 const MAX_HISTORY_ENTRIES = 100;
 
+export function clearLocalChatHistory(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(STORAGE_KEY);
+  window.localStorage.setItem(MIGRATED_KEY, "true");
+}
+
 function isChatHistoryEntry(value: unknown): value is ChatHistoryEntry {
   if (typeof value !== "object" || value === null) return false;
   const entry = value as Partial<ChatHistoryEntry>;

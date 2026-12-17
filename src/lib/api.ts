@@ -79,7 +79,6 @@ export interface HealthResponse {
   chat_history_database: "connected" | "disconnected";
   database_type?: string;
   gemini: "configured" | "not_configured";
-  product_search?: "configured" | "not_configured";
   timestamp: string;
 }
 
@@ -95,13 +94,13 @@ export interface ChatResponse {
   history_saved?: boolean;
   new_thread?: boolean;
   navigation_url?: string;
+  image_data_url?: string;
 }
 
 export type StudyQuestionType = "mcq" | "short_text" | "long_text";
 
 export interface StudyQuestion {
   type: StudyQuestionType;
-  marks: number;
   question: string;
   options: string[];
   correct_answer: string;
@@ -117,7 +116,10 @@ export interface StudyMediaImage {
 export interface FileStudyResponse {
   filename: string;
   filenames: string[];
-  marks: number;
+  analysis: string;
+  model: string;
+  interaction_id: string;
+  history_saved: boolean;
   key_topics: string[];
   questions: StudyQuestion[];
   youtube_videos: Array<{ url: string; title: string }>;
@@ -128,6 +130,11 @@ export interface FileStudyResponse {
 export interface AssessmentGrade {
   correct: boolean;
   feedback: string;
+}
+
+export function extractImagePrompt(message: string): string | null {
+  const match = message.match(/\bcreate a new image\b([\s\S]*)/i);
+  return match?.[1].trim().replace(/^[\s:,-]+/, "").trim() ?? null;
 }
 
 export interface RadioStatus {
@@ -189,10 +196,6 @@ export interface ShoppingProduct {
   source: string;
   link: string;
   image_url: string | null;
-  specifications: string[];
-  user_rating: string;
-  platform_rating: string;
-  warranty: string;
   offers: ShoppingOffer[];
 }
 
@@ -231,10 +234,6 @@ export interface ShoppingSearchResponse {
 
 export interface ShoppingCompareResponse {
   product_name: string;
-  specifications: string[];
-  user_rating: string;
-  platform_rating: string;
-  warranty: string;
   offers: ShoppingOffer[];
   recommendation: string;
   sources: ShoppingSource[];
@@ -616,6 +615,13 @@ export async function deleteChatHistoryEntry(
   );
 }
 
+export async function clearChatHistory(): Promise<{ deleted_count: number }> {
+  return apiRequest(
+    "/api/history/clear",
+    { method: "DELETE" },
+  );
+}
+
 export async function importChatHistory(
   entries: StoredChatHistoryEntry[]
 ): Promise<{
@@ -647,7 +653,7 @@ export async function searchShoppingProducts(
       body: JSON.stringify({ query }),
       signal,
     },
-    120_000,
+    45_000,
   );
 }
 
@@ -667,37 +673,13 @@ export async function compareShoppingProduct(
   );
 }
 
-export interface FilePreviewContent {
-  file_name: string;
-  size_bytes: number;
-  content_type: string;
-  content: string;
-}
-
-export async function previewFileContent(
-  file: File,
-  signal?: AbortSignal,
-): Promise<FilePreviewContent> {
-  const form = new FormData();
-  form.append("file", file);
-  return apiRequest<FilePreviewContent>(
-    "/api/files/preview",
-    {
-      method: "POST",
-      body: form,
-      signal,
-    },
-    60_000,
-  );
-}
-
 export async function analyzeFile(
   files: File | File[],
   message: string,
   previousInteractionId: string | null,
   systemPrompt?: string,
   signal?: AbortSignal,
-): Promise<ChatResponse & { filename: string; filenames: string[] }> {
+): Promise<ChatResponse & { filename: string }> {
   const form = new FormData();
   for (const file of Array.isArray(files) ? files : [files]) {
     form.append("files", file);
@@ -708,7 +690,7 @@ export async function analyzeFile(
   }
   if (systemPrompt) form.append("system_prompt", systemPrompt);
 
-  return apiRequest<ChatResponse & { filename: string; filenames: string[] }>(
+  return apiRequest<ChatResponse & { filename: string }>(
     "/api/files/analyze",
     {
       method: "POST",
@@ -719,20 +701,41 @@ export async function analyzeFile(
   );
 }
 
+export async function generateImage(
+  prompt: string,
+  signal?: AbortSignal,
+): Promise<{ image_data_url: string }> {
+  return apiRequest(
+    "/api/images/generate",
+    {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
+      signal,
+    },
+    180_000,
+  );
+}
+
 export async function createFileStudy(
-  files: File[],
-  marks: number,
+  files: File | File[],
+  message: string,
+  minimum: number,
+  maximum: number,
   questionTypes: StudyQuestionType[],
   depth: string,
+  systemPrompt?: string,
   signal?: AbortSignal,
 ): Promise<FileStudyResponse> {
   const form = new FormData();
-  for (const file of files) {
+  for (const file of Array.isArray(files) ? files : [files]) {
     form.append("files", file);
   }
-  form.append("marks", String(marks));
+  form.append("message", message);
+  form.append("minimum", String(minimum));
+  form.append("maximum", String(maximum));
   form.append("question_types", questionTypes.join(","));
   form.append("depth", depth);
+  if (systemPrompt) form.append("system_prompt", systemPrompt);
   return apiRequest(
     "/api/files/study",
     { method: "POST", body: form, signal },

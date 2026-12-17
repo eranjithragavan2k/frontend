@@ -245,9 +245,19 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .file-preview-status { margin: 0; color: #8ca4bf; font-size: 12px; }
 .file-preview-error { margin: 0; color: #ff9aab; font-size: 12px; }
 .chat-composer-controls .primary-button { width: 54px; height: 42px; flex: 0 0 54px; }
-.file-analysis-controls { display: grid; gap: 12px; margin-top: 16px; }
-.file-analysis-controls textarea { width: 100%; min-height: 78px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; outline: none; background: rgba(5, 21, 50, .58); color: #e6f0ff; font-size: 13px; resize: vertical; }
+.file-dropzone.has-files { display: none; }
+.file-analysis-controls { display: flex; align-items: flex-start; gap: 12px; margin-top: 16px; }
+.file-analysis-controls textarea { flex: 1 1 auto; min-width: 0; width: auto; height: 252px; min-height: 252px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; outline: none; background: rgba(5, 21, 50, .58); color: #e6f0ff; font-size: 13px; resize: vertical; }
 .file-analysis-controls textarea:focus { border-color: rgba(34, 211, 238, .5); }
+.file-upload-inline-button { display: inline-flex; align-items: center; justify-content: center; width: 54px; height: 42px; flex: 0 0 54px; border: 1px solid rgba(95, 177, 226, .28); border-radius: 10px; background: rgba(11, 33, 63, .7); color: #a9d8e6; }
+.file-upload-inline-button:hover:not(:disabled) { border-color: rgba(79, 223, 242, .65); background: rgba(21, 67, 96, .72); }
+.file-upload-inline-button:disabled { cursor: not-allowed; opacity: .48; }
+.file-send-button { display: inline-flex; align-items: center; justify-content: center; width: 54px; height: 42px; flex: 0 0 54px; padding: 0; border: 1px solid rgba(67, 219, 239, .48); border-radius: 10px; background: linear-gradient(110deg, rgba(22, 142, 194, .92), rgba(32, 194, 198, .88)); color: #f0fcff; box-shadow: 0 7px 22px rgba(11, 155, 194, .18); transition: transform .18s ease, box-shadow .18s ease, opacity .18s ease; }
+.file-send-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 28px rgba(11, 184, 209, .28); }
+.file-send-button:disabled { cursor: not-allowed; opacity: .48; }
+.file-send-button.is-sending { animation: file-send-pulse 1.2s ease-in-out infinite; }
+@keyframes file-send-pulse { 50% { box-shadow: 0 0 0 5px rgba(45, 202, 221, .12), 0 10px 28px rgba(11, 184, 209, .3); } }
+@media (prefers-reduced-motion: reduce) { .file-send-button, .file-send-button.is-sending { animation: none; transition: none; } }
 .file-analysis-result { margin-top: 22px; padding: 18px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .7), rgba(6, 21, 48, .78)); color: #c6d8ed; }
 .file-analysis-result h2 { margin: 0 0 10px; color: #e3effd; font-size: 15px; }
 .assessment-builder, .assessment-result { margin-top: 22px; padding: 19px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .58), rgba(6, 21, 48, .72)); color: #b9cbe0; }
@@ -340,6 +350,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .history-delete-button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid rgba(237, 99, 121, .25); border-radius: 7px; background: rgba(200, 62, 93, .08); color: #ff9aab; font-size: 10px; transition: background .18s ease, border-color .18s ease; }
 .history-delete-button:hover:not(:disabled) { border-color: rgba(237, 99, 121, .65); background: rgba(200, 62, 93, .2); }
 .history-delete-button:disabled { cursor: wait; opacity: .6; }
+.history-clear-button { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 18px; padding: 9px 13px; border: 1px solid rgba(237, 99, 121, .46); border-radius: 9px; background: rgba(200, 62, 93, .16); color: #ff9aab; font-size: 12px; font-weight: 650; transition: background .18s ease, border-color .18s ease; }
+.history-clear-button:hover:not(:disabled) { border-color: rgba(237, 99, 121, .75); background: rgba(200, 62, 93, .27); }
+.history-clear-button:disabled { cursor: wait; opacity: .6; }
 .history-delete-error { margin: 0; color: #ff9aa7; font-size: 12px; }
 .history-entry-question { margin: 13px 0 0; color: #e3effd; font-size: 14px; font-weight: 550; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .history-entry-answer { margin: 9px 0 0; color: #b9cbe0; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
