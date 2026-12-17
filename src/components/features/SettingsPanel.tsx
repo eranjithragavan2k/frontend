@@ -12,20 +12,40 @@ import {
   type RadioStatus,
 } from "@/lib/api";
 import { fridayThemes } from "@/lib/themes";
+import {
+  getVoiceProfile,
+  speakWithVoiceProfile,
+  VOICE_PROFILES,
+  type VoiceProfileId,
+} from "@/lib/voice";
 
 interface Props {
   connected: boolean;
   historyDatabaseConnected: boolean;
   geminiConfigured: boolean;
   speakReplies: boolean;
+  voiceProfileId: VoiceProfileId;
   themeId: string;
   systemPrompt: string;
   onThemeChange: (themeId: string) => void;
   onSystemPromptChange: (systemPrompt: string) => void;
   onSpeakReplies: (enabled: boolean) => void;
+  onVoiceProfileChange: (profileId: VoiceProfileId) => void;
 }
 
-export default function SettingsPanel({ connected, historyDatabaseConnected, geminiConfigured, speakReplies, themeId, systemPrompt, onThemeChange, onSystemPromptChange, onSpeakReplies }: Props) {
+export default function SettingsPanel({
+  connected,
+  historyDatabaseConnected,
+  geminiConfigured,
+  speakReplies,
+  voiceProfileId,
+  themeId,
+  systemPrompt,
+  onThemeChange,
+  onSystemPromptChange,
+  onSpeakReplies,
+  onVoiceProfileChange,
+}: Props) {
   const [checkingGemini, setCheckingGemini] = useState(false);
   const [geminiCheck, setGeminiCheck] = useState("");
   const [geminiError, setGeminiError] = useState("");
@@ -41,6 +61,25 @@ export default function SettingsPanel({ connected, historyDatabaseConnected, gem
   const [optimizedPrompt, setOptimizedPrompt] = useState("");
   const [promptError, setPromptError] = useState("");
   const [promptMessage, setPromptMessage] = useState("");
+  const [voiceProfileDraft, setVoiceProfileDraft] = useState(voiceProfileId);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
+  const [voiceMessage, setVoiceMessage] = useState("");
+
+  useEffect(() => {
+    setVoiceProfileDraft(voiceProfileId);
+  }, [voiceProfileId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const updateVoices = () => setAvailableVoices(window.speechSynthesis.getVoices());
+    updateVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", updateVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener("voiceschanged", updateVoices);
+      window.speechSynthesis.cancel();
+    };
+  }, []);
 
   useEffect(() => {
     if (!connected) return;
@@ -135,6 +174,32 @@ export default function SettingsPanel({ connected, historyDatabaseConnected, gem
     setPromptError("");
   };
 
+  const previewVoice = (profileId: VoiceProfileId) => {
+    setVoiceMessage("");
+    const didSpeak = speakWithVoiceProfile(
+      "Hi, naan FRIDAY. Enna help venum?",
+      profileId,
+      availableVoices,
+      {
+        onStart: () => setPreviewingVoiceId(profileId),
+        onEnd: () => setPreviewingVoiceId(null),
+      },
+    );
+    if (!didSpeak) {
+      setPreviewingVoiceId(null);
+      setVoiceMessage("Speech preview is not available in this browser.");
+    }
+  };
+
+  const applyVoiceProfile = () => {
+    const profile = getVoiceProfile(voiceProfileDraft);
+    onVoiceProfileChange(profile.id);
+    setVoiceMessage(`${profile.name} is now FRIDAY’s primary voice profile.`);
+  };
+
+  const selectedVoice = getVoiceProfile(voiceProfileDraft);
+  const activeVoice = getVoiceProfile(voiceProfileId);
+
   return (
     <section className="feature-page">
       <div className="feature-eyebrow">PREFERENCES & CONNECTIONS</div>
@@ -218,6 +283,57 @@ export default function SettingsPanel({ connected, historyDatabaseConnected, gem
         <article className="settings-card">
           <div className="settings-card-title"><Icon name="volume" size={18} /><h2>Voice</h2></div>
           <label className="toggle-row"><span><strong>Speak replies</strong><small>Read FRIDAY’s replies aloud in your browser.</small></span><input type="checkbox" checked={speakReplies} onChange={(event) => onSpeakReplies(event.target.checked)} /></label>
+        </article>
+
+        <article className="settings-card voice-selection-card">
+          <div className="settings-card-title"><Icon name="volume" size={18} /><h2>Voice Selection</h2></div>
+          <p className="theme-description">
+            Primary profile: <strong>{activeVoice.name}</strong> · {activeVoice.gender}. Preview a profile, then set it for browser speech and live voice sessions.
+          </p>
+          <div className="voice-profile-grid" role="group" aria-label="Assistant voice profiles">
+            {VOICE_PROFILES.map((profile) => (
+              <article
+                className={`voice-profile-option ${voiceProfileDraft === profile.id ? "selected" : ""}`}
+                key={profile.id}
+              >
+                <button
+                  className="voice-profile-select"
+                  type="button"
+                  aria-pressed={voiceProfileDraft === profile.id}
+                  onClick={() => {
+                    setVoiceProfileDraft(profile.id);
+                    setVoiceMessage("");
+                  }}
+                >
+                  <strong>{profile.name}</strong>
+                  <span>{profile.gender} · {profile.description}</span>
+                </button>
+                <button
+                  className="voice-profile-preview"
+                  type="button"
+                  aria-label={`Preview ${profile.name} voice`}
+                  onClick={() => previewVoice(profile.id)}
+                >
+                  <Icon name="volume" size={15} />
+                  {previewingVoiceId === profile.id ? "Playing" : "Preview"}
+                </button>
+              </article>
+            ))}
+          </div>
+          <div className="voice-profile-footer">
+            <span aria-live="polite">
+              {voiceMessage || `Selected profile: ${selectedVoice.name} · ${selectedVoice.gender}`}
+            </span>
+            <button
+              className="feature-action voice-profile-set"
+              type="button"
+              disabled={voiceProfileDraft === voiceProfileId}
+              onClick={applyVoiceProfile}
+            >
+              <Icon name="check" size={16} />
+              Set voice
+            </button>
+          </div>
         </article>
 
         <article className="settings-card">

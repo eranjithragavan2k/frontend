@@ -21,6 +21,12 @@ import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
 import { resolveWebsiteUrl } from "@/lib/websiteNavigation";
 import { isConversationIdle } from "@/lib/conversation";
+import {
+  DEFAULT_VOICE_PROFILE_ID,
+  normalizeVoiceProfileId,
+  VOICE_PROFILE_STORAGE_KEY,
+  type VoiceProfileId,
+} from "@/lib/voice";
 import usePersistentDraft from "@/hooks/usePersistentDraft";
 
 const SPEAK_KEY = "friday-speak-replies-v1";
@@ -69,6 +75,9 @@ export default function Home() {
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
   const [speakReplies, setSpeakReplies] = useState(false);
+  const [voiceProfileId, setVoiceProfileId] = useState<VoiceProfileId>(
+    DEFAULT_VOICE_PROFILE_ID,
+  );
   const [voiceAssistedMode, setVoiceAssistedMode] = useState(false);
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -122,6 +131,9 @@ export default function Home() {
     setSettingsLoadedFor(null);
     const timer = window.setTimeout(() => {
       setSpeakReplies(readBoolean(scopedPreferenceKey(SPEAK_KEY, currentUser.id), false));
+      setVoiceProfileId(normalizeVoiceProfileId(
+        readString(scopedPreferenceKey(VOICE_PROFILE_STORAGE_KEY, currentUser.id), DEFAULT_VOICE_PROFILE_ID),
+      ));
       setThemeId(readString(scopedPreferenceKey(THEME_KEY, currentUser.id), DEFAULT_THEME_ID));
       setSystemPrompt(readString(scopedPreferenceKey(SYSTEM_PROMPT_KEY, currentUser.id), ""));
       setSettingsLoaded(true);
@@ -135,6 +147,19 @@ export default function Home() {
       try { localStorage.setItem(scopedPreferenceKey(SPEAK_KEY, currentUser.id), String(speakReplies)); } catch { /* Preferences remain usable without storage. */ }
     }
   }, [currentUser, speakReplies, settingsLoaded, settingsLoadedFor]);
+
+  useEffect(() => {
+    if (currentUser && settingsLoaded && settingsLoadedFor === currentUser.id) {
+      try {
+        localStorage.setItem(
+          scopedPreferenceKey(VOICE_PROFILE_STORAGE_KEY, currentUser.id),
+          voiceProfileId,
+        );
+      } catch {
+        // The selected voice remains active for this session without storage.
+      }
+    }
+  }, [currentUser, voiceProfileId, settingsLoaded, settingsLoadedFor]);
 
   useEffect(() => {
     if (!currentUser || !settingsLoaded || settingsLoadedFor !== currentUser.id) return;
@@ -355,7 +380,7 @@ export default function Home() {
       case "system":
         return <SystemMonitorPanel />;
       case "settings":
-        return <SettingsPanel connected={backendStatus === "online"} historyDatabaseConnected={historyDatabaseConnected} geminiConfigured={geminiConfigured} speakReplies={speakReplies} themeId={themeId} systemPrompt={systemPrompt} onSystemPromptChange={setSystemPrompt} onThemeChange={setThemeId} onSpeakReplies={setSpeakReplies} />;
+        return <SettingsPanel connected={backendStatus === "online"} historyDatabaseConnected={historyDatabaseConnected} geminiConfigured={geminiConfigured} speakReplies={speakReplies} voiceProfileId={voiceProfileId} themeId={themeId} systemPrompt={systemPrompt} onSystemPromptChange={setSystemPrompt} onThemeChange={setThemeId} onSpeakReplies={setSpeakReplies} onVoiceProfileChange={setVoiceProfileId} />;
     }
   };
 
@@ -439,6 +464,7 @@ export default function Home() {
             connected={backendStatus === "online"}
             geminiConfigured={geminiConfigured}
             speakReplies={speakReplies}
+            voiceProfileId={voiceProfileId}
             systemPrompt={systemPrompt}
             conversationEpoch={conversationEpoch}
             draft={draft}

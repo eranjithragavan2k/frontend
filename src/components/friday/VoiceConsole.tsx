@@ -13,8 +13,10 @@ import {
   type ChatResponse,
 } from "@/lib/api";
 import { THREAD_IDLE_THRESHOLD_MS } from "@/lib/conversation";
+import { speakWithVoiceProfile, type VoiceProfileId } from "@/lib/voice";
 
 type VoiceStatus = "ready" | "connecting" | "listening" | "processing" | "error";
+const LIVE_AUDIO_JITTER_BUFFER_SECONDS = 0.04;
 
 interface Props {
   visible: boolean;
@@ -22,6 +24,7 @@ interface Props {
   geminiConfigured: boolean;
   conversationEpoch: number;
   speakReplies: boolean;
+  voiceProfileId: VoiceProfileId;
   systemPrompt: string;
   draft: string;
   onDraftChange: (value: string) => void;
@@ -59,10 +62,6 @@ function removeWakeWord(value: string): string {
   return value
     .replace(/^(?:(?:hey|okay)\s+)?friday\b[\s,.:!-]*/i, "")
     .trim();
-}
-
-function speechLocale(text: string): string {
-  return /[\u0B80-\u0BFF]/u.test(text) ? "ta-IN" : "en-IN";
 }
 
 function speechText(text: string): string {
@@ -138,6 +137,7 @@ export default function VoiceConsole({
   geminiConfigured,
   conversationEpoch,
   speakReplies,
+  voiceProfileId,
   systemPrompt,
   draft: command,
   onDraftChange: setCommand,
@@ -296,7 +296,10 @@ export default function VoiceConsole({
       const source = context.createBufferSource();
       source.buffer = audioBuffer;
       source.connect(context.destination);
-      const startAt = Math.max(context.currentTime, playbackTimeRef.current);
+      const startAt = Math.max(
+        playbackTimeRef.current,
+        context.currentTime + LIVE_AUDIO_JITTER_BUFFER_SECONDS,
+      );
       source.start(startAt);
       playbackTimeRef.current = startAt + audioBuffer.duration;
       playbackSourcesRef.current.add(source);
@@ -373,6 +376,7 @@ export default function VoiceConsole({
         assistantOutputActiveRef.current = true;
         const started = speak(
           message.text,
+          voiceProfileId,
           () => {
             assistantOutputActiveRef.current = false;
           },
@@ -430,6 +434,7 @@ export default function VoiceConsole({
     onUserInput,
     stopAssistantPlayback,
     stopLiveAudio,
+    voiceProfileId,
   ]);
 
   const connectLiveAudioSocket = useCallback(async (attempt: number) => {
@@ -466,6 +471,7 @@ export default function VoiceConsole({
             type: "start",
             ticket,
             system_prompt: systemPrompt,
+            voice_profile: voiceProfileId,
           }));
         } catch {
           fail(new Error("Could not initialize FRIDAY's live-audio session."));
@@ -546,7 +552,7 @@ export default function VoiceConsole({
       return null;
     }
     return audioSocket;
-  }, [handleLiveAudioMessage, stopLiveAudio, systemPrompt]);
+  }, [handleLiveAudioMessage, stopLiveAudio, systemPrompt, voiceProfileId]);
 
   const rotateLiveAudioSession = useCallback(async () => {
     const oldSocket = liveSocketRef.current;
@@ -641,7 +647,7 @@ export default function VoiceConsole({
       }
 
       const source = audioContext.createMediaStreamSource(audioStream);
-      const audioProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+      const audioProcessor = audioContext.createScriptProcessor(512, 1, 1);
       const audioMuteGain = audioContext.createGain();
       processor = audioProcessor;
       muteGain = audioMuteGain;
@@ -856,7 +862,7 @@ export default function VoiceConsole({
         };
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
         if (clearDraftOnSuccess) setCommand("");
-        if (speakReplies) speak(reply);
+        if (speakReplies) speak(reply, voiceProfileId);
         setVoiceStatus("ready");
       } catch (radioError) {
         setError(radioError instanceof Error ? radioError.message : `Could not change ${radio} state.`);
@@ -884,7 +890,7 @@ export default function VoiceConsole({
         };
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
         if (clearDraftOnSuccess) setCommand("");
-        if (speakReplies) speak(reply);
+        if (speakReplies) speak(reply, voiceProfileId);
         setVoiceStatus("ready");
       } catch (connectError) {
         setError(connectError instanceof Error ? connectError.message : `Could not connect to that ${kind} device.`);
@@ -941,7 +947,7 @@ export default function VoiceConsole({
           : [...previous, assistantMessage].slice(-40)
       ));
       setVoiceStatus("ready");
-      if (speakReplies) speak(result.reply);
+      if (speakReplies) speak(result.reply, voiceProfileId);
     } catch (sendError) {
       if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (activeRequestRef.current === request) activeRequestRef.current = null;
@@ -969,6 +975,7 @@ export default function VoiceConsole({
     registerGenerationAbort,
     setCommand,
     speakReplies,
+    voiceProfileId,
   ]);
 
   useEffect(() => {
@@ -1251,18 +1258,16 @@ export default function VoiceConsole({
 
 function speak(
   text: string,
+  voiceProfileId: VoiceProfileId,
   onStart?: () => void,
   onEnd?: () => void,
 ): boolean {
-  if (!("speechSynthesis" in window)) return false;
-  window.speechSynthesis.cancel();
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
   const spokenText = speechText(text);
-  if (!spokenText) return false;
-  const utterance = new SpeechSynthesisUtterance(spokenText);
-  utterance.lang = speechLocale(spokenText);
-  utterance.onstart = onStart ?? null;
-  utterance.onend = onEnd ?? null;
-  utterance.onerror = onEnd ?? null;
-  window.speechSynthesis.speak(utterance);
-  return true;
+  return speakWithVoiceProfile(
+    spokenText,
+    voiceProfileId,
+    window.speechSynthesis.getVoices(),
+    { onStart, onEnd },
+  );
 }
