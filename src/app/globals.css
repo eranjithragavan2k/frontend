@@ -260,6 +260,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 @media (prefers-reduced-motion: reduce) { .file-send-button, .file-send-button.is-sending { animation: none; transition: none; } }
 .file-analysis-result { margin-top: 22px; padding: 18px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .7), rgba(6, 21, 48, .78)); color: #c6d8ed; }
 .file-analysis-result h2 { margin: 0 0 10px; color: #e3effd; font-size: 15px; }
+.file-study-section { margin-top: 16px; padding: 16px; border: 1px solid rgba(115, 162, 203, .16); border-radius: 12px; background: rgba(3, 18, 42, .46); }
+.file-study-section > h3 { margin: 0 0 10px; color: #e3effd; font-size: 14px; }
 .assessment-builder, .assessment-result { margin-top: 22px; padding: 19px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .58), rgba(6, 21, 48, .72)); color: #b9cbe0; }
 .assessment-builder h2, .assessment-result h2 { margin: 8px 0; color: #e3effd; font-size: 17px; }
 .assessment-description { margin: 0; color: #8ca4bf; font-size: 12px; line-height: 1.6; }
@@ -290,9 +292,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .assessment-retry-button:hover:not(:disabled) { background: rgba(200, 62, 93, .38); }
 .assessment-media { display: grid; gap: 18px; margin-top: 20px; padding-top: 17px; border-top: 1px solid rgba(115, 162, 203, .13); }
 .assessment-media h3 { margin: 0 0 9px; color: #dce9f8; font-size: 13px; }
-.assessment-media > div:first-child a { display: block; margin: 6px 0; color: #83dceb; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+.assessment-media h4 { margin: 0 0 9px; color: #dce9f8; font-size: 13px; }
+.assessment-media > div a { display: block; margin: 6px 0; color: #83dceb; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .assessment-video { max-width: 640px; margin: 12px 0 18px; }
 .assessment-video h4 { margin: 0 0 7px; color: #c6d8ed; font-size: 12px; }
+.assessment-video h5 { margin: 0 0 7px; color: #c6d8ed; font-size: 12px; }
 .assessment-video iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 9px; background: #020d20; }
 .assessment-image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
 .assessment-image-grid figure { min-width: 0; margin: 0; }

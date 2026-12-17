@@ -8,6 +8,8 @@ import Icon from "@/components/ui/Icon";
 import {
   createFileStudy,
   gradeAssessment,
+  type FileStudySection,
+  type FileStudyStreamEvent,
   type FileStudyResponse,
   type StudyQuestionType,
 } from "@/lib/api";
@@ -53,6 +55,8 @@ export default function FileUploadPanel({
   const [questionTypes, setQuestionTypes] = useState<StudyQuestionType[]>(["mcq"]);
   const [depth, setDepth] = useState("intermediate");
   const [study, setStudy] = useState<FileStudyResponse | null>(null);
+  const [studySections, setStudySections] = useState<FileStudySection[]>([]);
+  const [progressText, setProgressText] = useState("");
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [grades, setGrades] = useState<Array<{ correct: boolean; feedback: string }> | null>(null);
   const [score, setScore] = useState<number | null>(null);
@@ -84,6 +88,8 @@ export default function FileUploadPanel({
     setFilePreviewUrls(nextUrls);
     onFilesChange(files);
     setStudy(null);
+    setStudySections([]);
+    setProgressText("");
     setAnswers({});
     setGrades(null);
     setScore(null);
@@ -94,6 +100,10 @@ export default function FileUploadPanel({
 
   const submit = async () => {
     if (!selectedFiles.length || !analysisPrompt.trim() || sending) return;
+    if (selectedFiles.length > 20) {
+      setStudyError("Select 20 files or fewer in one study request.");
+      return;
+    }
     if (!questionTypes.length) {
       setStudyError("Select at least one question type.");
       return;
@@ -108,14 +118,23 @@ export default function FileUploadPanel({
       setStudyError("Choose a question range between 1 and 30, with minimum no greater than maximum.");
       return;
     }
-    if (selectedFiles.some((file) => file.size > 10 * 1024 * 1024)) {
-      setStudyError("Each file must be 10 MB or smaller.");
+    if (selectedFiles.some((file) => {
+      const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+      return file.size > (isPdf ? 1_000_000_000 : 10 * 1024 * 1024);
+    })) {
+      setStudyError("PDF files may be up to 1,000 MB; other file types are limited to 10 MB.");
+      return;
+    }
+    if (selectedFiles.reduce((total, file) => total + file.size, 0) > 1_000_000_000) {
+      setStudyError("The total upload must be 1,000 MB or smaller.");
       return;
     }
 
     setSending(true);
+    setProgressText("Uploading file. Large PDF uploads may take a while…");
     setStudyError("");
     setStudy(null);
+    setStudySections([]);
     setAnswers({});
     setGrades(null);
     setScore(null);
@@ -128,9 +147,23 @@ export default function FileUploadPanel({
         questionTypes,
         depth,
         systemPrompt,
+        undefined,
+        (event: FileStudyStreamEvent) => {
+          if (event.type === "progress") {
+            setProgressText(
+              event.section && event.filename && event.label
+                ? `Analyzing section ${event.section}: ${event.filename} · ${event.label}`
+                : event.message || "Analyzing document sections…",
+            );
+          } else if (event.type === "section") {
+            setStudySections((current) => [...current, event.section]);
+            setProgressText(`Completed section ${event.section.index}: ${event.section.label}`);
+          }
+        },
       );
       updateSelectedFiles([]);
       setStudy(result);
+      setStudySections(result.sections);
     } catch (requestError) {
       setStudyError(
         requestError instanceof Error
@@ -239,7 +272,7 @@ export default function FileUploadPanel({
               <Icon name="upload" size={25} />
             </button>
             <strong>Choose files from this device</strong>
-            <span>PDF, DOCX, PPTX, XLSX, text, or common image · up to 10 MB per file</span>
+            <span>PDF up to 1,000 MB · other supported formats up to 10 MB</span>
           </>
         )}
       </div>
@@ -384,14 +417,88 @@ export default function FileUploadPanel({
 
       {!connected && <p className="feature-error">The backend is offline. Start it to analyze files.</p>}
       {studyError && <p className="feature-error" role="alert">{studyError}</p>}
-      {sending && <div className="empty-state" role="status">Analyzing files and creating your assessment…</div>}
+      {sending && <div className="empty-state" role="status">{progressText || "Analyzing document sections…"}</div>}
+      {studySections.length > 0 && (
+        <section className="assessment-result file-study-sections" aria-labelledby="section-results-title">
+          <div className="feature-eyebrow">SECTION BY SECTION RESULTS</div>
+          <h2 id="section-results-title">Document content</h2>
+          {studySections.map((section) => (
+            <article className="file-study-section" key={`${section.filename}-${section.index}`}>
+              <h3>{section.filename} · {section.label}</h3>
+              <FormattedResponse content={section.analysis} />
+              {section.key_topics.length > 0 && (
+                <div className="assessment-topics">
+                  {section.key_topics.map((topic) => <span key={topic}>{topic}</span>)}
+                </div>
+              )}
+              {(section.youtube_videos.length > 0 || section.images.length > 0 ||
+                section.youtube_search_url || section.google_images_search_url) && (
+                <div className="assessment-media">
+                  {(section.youtube_videos.length > 0 || section.youtube_search_url) && (
+                    <div>
+                      <h4>Related YouTube videos</h4>
+                      {section.youtube_videos.map((video) => {
+                        const embedUrl = getYouTubeEmbedUrl(video.url);
+                        return (
+                          <article className="assessment-video" key={video.url}>
+                            <h5>{video.title}</h5>
+                            {embedUrl && (
+                              <iframe
+                                src={embedUrl}
+                                title={video.title}
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                referrerPolicy="strict-origin-when-cross-origin"
+                                allowFullScreen
+                              />
+                            )}
+                            <a href={video.url} target="_blank" rel="noreferrer">Open on YouTube</a>
+                          </article>
+                        );
+                      })}
+                      {section.youtube_search_url && (
+                        <a href={section.youtube_search_url} target="_blank" rel="noreferrer">
+                          Search this section on YouTube
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {(section.images.length > 0 || section.google_images_search_url) && (
+                    <div>
+                      <h4>Related Google Search images</h4>
+                      {section.google_images_search_url && (
+                        <a href={section.google_images_search_url} target="_blank" rel="noreferrer">
+                          Find images for this section on Google
+                        </a>
+                      )}
+                      {section.images.length > 0 && (
+                        <div className="assessment-image-grid">
+                          {section.images.map((image) => (
+                            <figure key={image.url}>
+                              <Image
+                                src={image.url}
+                                alt={image.alt_text}
+                                width={320}
+                                height={220}
+                                unoptimized
+                                referrerPolicy="no-referrer"
+                              />
+                              <figcaption><a href={image.source_url} target="_blank" rel="noreferrer">Image source</a></figcaption>
+                            </figure>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
       {study && (
         <section className="assessment-result" aria-labelledby="assessment-title">
           <div className="feature-eyebrow">STUDY SET · {study.filenames.join(", ")}</div>
-          <article className="file-analysis-result">
-            <h2>Document analysis</h2>
-            <FormattedResponse content={study.analysis} />
-          </article>
+          <p>{study.analysis}</p>
           <h2 id="assessment-title">Assessment</h2>
           <div className="assessment-topics">
             {study.key_topics.map((topic) => <span key={topic}>{topic}</span>)}
@@ -468,55 +575,6 @@ export default function FileUploadPanel({
             </button>
           )}
 
-          {(study.youtube_videos.length > 0 || study.images.length > 0) && (
-            <div className="assessment-media">
-              {study.youtube_videos.length > 0 && (
-                <div>
-                  <h3>Tamil YouTube recommendations</h3>
-                  {study.youtube_videos.map((video) => {
-                    const embedUrl = getYouTubeEmbedUrl(video.url);
-                    return (
-                      <article className="assessment-video" key={video.url}>
-                        <h4>{video.title}</h4>
-                        {embedUrl && (
-                          <iframe
-                            src={embedUrl}
-                            title={video.title}
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                            referrerPolicy="strict-origin-when-cross-origin"
-                            allowFullScreen
-                          />
-                        )}
-                        <a href={video.url} target="_blank" rel="noreferrer">
-                          Open and play on YouTube
-                        </a>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-              {study.images.length > 0 && (
-                <div>
-                  <h3>Curated web images</h3>
-                  <div className="assessment-image-grid">
-                    {study.images.map((image) => (
-                      <figure key={image.url}>
-                        <Image
-                          src={image.url}
-                          alt={image.alt_text}
-                          width={320}
-                          height={220}
-                          unoptimized
-                          referrerPolicy="no-referrer"
-                        />
-                        <figcaption><a href={image.source_url} target="_blank" rel="noreferrer">Image source</a></figcaption>
-                      </figure>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </section>
       )}
     </section>

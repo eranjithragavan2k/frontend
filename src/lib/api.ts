@@ -114,6 +114,18 @@ export interface StudyMediaImage {
   alt_text: string;
 }
 
+export interface FileStudySection {
+  index: number;
+  filename: string;
+  label: string;
+  analysis: string;
+  key_topics: string[];
+  youtube_videos: Array<{ url: string; title: string }>;
+  youtube_search_url: string;
+  images: StudyMediaImage[];
+  google_images_search_url: string;
+}
+
 export interface FileStudyResponse {
   filename: string;
   filenames: string[];
@@ -126,7 +138,21 @@ export interface FileStudyResponse {
   youtube_videos: Array<{ url: string; title: string }>;
   images: StudyMediaImage[];
   depth: string;
+  sections: FileStudySection[];
 }
+
+export type FileStudyStreamEvent =
+  | {
+      type: "progress";
+      phase: string;
+      message?: string;
+      section?: number;
+      filename?: string;
+      label?: string;
+    }
+  | { type: "section"; section: FileStudySection }
+  | { type: "complete"; result: Omit<FileStudyResponse, "sections"> }
+  | { type: "error"; message: string };
 
 export interface AssessmentGrade {
   correct: boolean;
@@ -750,6 +776,7 @@ export async function createFileStudy(
   depth: string,
   systemPrompt?: string,
   signal?: AbortSignal,
+  onEvent?: (event: FileStudyStreamEvent) => void,
 ): Promise<FileStudyResponse> {
   const form = new FormData();
   for (const file of Array.isArray(files) ? files : [files]) {
@@ -761,11 +788,69 @@ export async function createFileStudy(
   form.append("question_types", questionTypes.join(","));
   form.append("depth", depth);
   if (systemPrompt) form.append("system_prompt", systemPrompt);
-  return apiRequest(
-    "/api/files/study",
-    { method: "POST", body: form, signal },
-    180_000,
-  );
+  const ticket = await createWebSocketTicket();
+  const backendOrigin = new URL(configuredBackendUrl).origin;
+  const response = await fetch(`${backendOrigin}/api/files/study/stream`, {
+    method: "POST",
+    headers: {
+      Accept: "application/x-ndjson",
+      Authorization: `Bearer ${ticket}`,
+    },
+    body: form,
+    signal,
+    cache: "no-store",
+    credentials: "omit",
+  });
+  if (!response.ok) {
+    throw new Error(await getErrorMessage(response));
+  }
+  if (!response.body) {
+    throw new Error("The backend did not open the document analysis stream.");
+  }
+
+  const sections: FileStudySection[] = [];
+  const completion: { value: Omit<FileStudyResponse, "sections"> | null } = {
+    value: null,
+  };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+
+  const handleLine = (line: string) => {
+    if (!line.trim()) return;
+    let event: FileStudyStreamEvent;
+    try {
+      event = JSON.parse(line) as FileStudyStreamEvent;
+    } catch {
+      throw new Error("The backend sent an invalid document analysis event.");
+    }
+    onEvent?.(event);
+    if (event.type === "section") sections.push(event.section);
+    if (event.type === "complete") completion.value = event.result;
+    if (event.type === "error") throw new Error(event.message);
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += decoder.decode(value, { stream: !done });
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) handleLine(line);
+      if (done) break;
+    }
+    if (pending.trim()) handleLine(pending);
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  const completed = completion.value;
+  if (!completed) {
+    throw new Error("Document processing ended before a final result was returned.");
+  }
+  return { ...completed, sections };
 }
 
 export async function gradeAssessment(
