@@ -685,12 +685,12 @@ export default function VoiceConsole({
         const pcm = encodePcm16(input, audioContext.sampleRate);
         if (pcm.byteLength === 0) return;
 
-        const threshold = Math.max(0.018, noiseFloor * 3);
+        const threshold = Math.max(0.008, noiseFloor * 2.2);
         const voiceDetected = rms >= threshold;
         const silence = new ArrayBuffer(pcm.byteLength);
         if (!speechActive) {
           preRollFrames.push(pcm);
-          if (preRollFrames.length > 2) preRollFrames.shift();
+          if (preRollFrames.length > 5) preRollFrames.shift();
 
           if (voiceDetected) {
             speechCandidateFrames += 1;
