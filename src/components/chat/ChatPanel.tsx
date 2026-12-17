@@ -16,7 +16,6 @@ interface ChatMessage {
     sizeBytes: number;
   };
   link?: { href: string; label: string };
-  typing?: boolean;
 }
 
 const TEXT_FILE_EXTENSIONS = new Set([
@@ -77,6 +76,7 @@ export default function ChatPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
   const previewRequestRef = useRef<AbortController | null>(null);
+  const focusInputAfterRequestRef = useRef(false);
 
   useEffect(() => () => {
     activeRequestRef.current?.abort();
@@ -100,6 +100,12 @@ export default function ChatPanel({
     const chatScroll = chatScrollRef.current;
     if (chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
   }, [error, messages, sending]);
+
+  useEffect(() => {
+    if (sending || !focusInputAfterRequestRef.current) return;
+    focusInputAfterRequestRef.current = false;
+    messageInputRef.current?.focus();
+  }, [sending]);
 
   useEffect(() => {
     const input = messageInputRef.current;
@@ -174,7 +180,7 @@ export default function ChatPanel({
 
   const submit = async () => {
     const value = draft.trim();
-    if (!value || sending) return;
+    if (!value || sending || activeRequestRef.current) return;
     if (!connected) {
       setError("FRIDAY backend is offline. Start the backend, then try again.");
       return;
@@ -224,48 +230,12 @@ export default function ChatPanel({
               },
             }
           : {}),
-        typing: result.reply.length > 0,
       };
       setMessages((previous) =>
         result.new_thread
           ? [userMessage, assistantMessage]
           : [...previous, assistantMessage].slice(-40),
       );
-      let cursor = 0;
-      const step = Math.max(2, Math.ceil(result.reply.length / 180));
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        const finishTyping = (interrupted: boolean) => {
-          if (settled) return;
-          settled = true;
-          window.clearInterval(timer);
-          request.signal.removeEventListener("abort", handleAbort);
-          if (interrupted) {
-            setMessages((previous) =>
-              previous.map((item) => (item.typing ? { ...item, typing: false } : item)),
-            );
-          }
-          resolve();
-        };
-        const handleAbort = () => finishTyping(true);
-        const timer = window.setInterval(() => {
-          cursor = Math.min(cursor + step, result.reply.length);
-          setMessages((previous) =>
-            previous
-              .map((item) =>
-                item.typing
-                  ? { ...item, content: result.reply.slice(0, cursor), typing: cursor < result.reply.length }
-                  : item,
-              )
-              .slice(-40),
-          );
-          if (cursor >= result.reply.length) finishTyping(false);
-        }, 12);
-        request.signal.addEventListener("abort", handleAbort, { once: true });
-        if (request.signal.aborted) handleAbort();
-        if (result.reply.length === 0) finishTyping(false);
-      });
-      if (request.signal.aborted) return;
     } catch (sendError) {
       if (request.signal.aborted) return;
       setError(
@@ -277,6 +247,7 @@ export default function ChatPanel({
       unregisterGenerationAbort();
       if (activeRequestRef.current === request) {
         activeRequestRef.current = null;
+        focusInputAfterRequestRef.current = true;
         setSending(false);
       }
     }
@@ -377,7 +348,6 @@ export default function ChatPanel({
                         {item.link.label}
                       </a>
                     )}
-                    {item.typing && <span className="typing-cursor" aria-hidden="true" />}
                   </>
                 ) : (
                   <>

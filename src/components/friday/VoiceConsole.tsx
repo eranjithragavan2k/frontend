@@ -184,6 +184,7 @@ export default function VoiceConsole({
   const fallbackModeRef = useRef(false);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const focusCommandAfterTurnRef = useRef(false);
   const messageSequenceRef = useRef(0);
   const hasConversation = messages.length > 0 || voiceStatus === "processing";
   const voiceModeActive =
@@ -882,9 +883,11 @@ export default function VoiceConsole({
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
         if (clearDraftOnSuccess) setCommand("");
         if (speakReplies) speak(reply, voiceProfileId);
+        focusCommandAfterTurnRef.current = true;
         setVoiceStatus("ready");
       } catch (radioError) {
         setError(radioError instanceof Error ? radioError.message : `Could not change ${radio} state.`);
+        focusCommandAfterTurnRef.current = true;
         setVoiceStatus("error");
       }
       return;
@@ -910,9 +913,11 @@ export default function VoiceConsole({
         setMessages((previous) => [...previous, assistantMessage].slice(-40));
         if (clearDraftOnSuccess) setCommand("");
         if (speakReplies) speak(reply, voiceProfileId);
+        focusCommandAfterTurnRef.current = true;
         setVoiceStatus("ready");
       } catch (connectError) {
         setError(connectError instanceof Error ? connectError.message : `Could not connect to that ${kind} device.`);
+        focusCommandAfterTurnRef.current = true;
         setVoiceStatus("error");
       }
       return;
@@ -965,6 +970,7 @@ export default function VoiceConsole({
           ? [userMessage, assistantMessage]
           : [...previous, assistantMessage].slice(-40)
       ));
+      focusCommandAfterTurnRef.current = true;
       setVoiceStatus("ready");
       if (speakReplies) speak(result.reply, voiceProfileId);
     } catch (sendError) {
@@ -975,6 +981,7 @@ export default function VoiceConsole({
           ? sendError.message
           : "FRIDAY could not complete that request.";
       setError(detail);
+      focusCommandAfterTurnRef.current = true;
       setVoiceStatus("error");
     } finally {
       unregisterGenerationAbort();
@@ -1017,6 +1024,15 @@ export default function VoiceConsole({
     input.style.height = "42px";
     input.style.height = `${Math.min(input.scrollHeight, 84)}px`;
   }, [command]);
+
+  useEffect(() => {
+    if (
+      !focusCommandAfterTurnRef.current ||
+      (voiceStatus !== "ready" && voiceStatus !== "error")
+    ) return;
+    focusCommandAfterTurnRef.current = false;
+    commandInputRef.current?.focus();
+  }, [voiceStatus]);
 
   useEffect(() => () => {
     stopLiveAudio();

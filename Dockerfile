@@ -10,8 +10,8 @@ WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
 
-ARG NEXT_PUBLIC_API_URL=https://friday-backend-0ouj.onrender.com
-ARG NEXT_PUBLIC_WS_URL=wss://friday-backend-0ouj.onrender.com/ws
+ARG NEXT_PUBLIC_API_URL=https://backend-74kx.onrender.com
+ARG NEXT_PUBLIC_WS_URL=wss://backend-74kx.onrender.com/ws
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL}
 

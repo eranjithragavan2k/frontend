@@ -391,8 +391,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .office-input, .office-number { width: 100%; min-width: 0; height: 38px; margin-top: 10px; padding: 0 10px; border: 1px solid rgba(107, 161, 207, .17); border-radius: 8px; outline: none; background: rgba(3, 15, 35, .48); color: #e5f2ff; font-size: 11px; }
 .office-number { width: 58px; }
 .excel-controls { display: grid; grid-template-columns: 80px 1fr; gap: 8px; }
-.typing-cursor { display: inline-block; width: 7px; height: 1em; margin-left: 3px; vertical-align: -2px; background: #63dce9; animation: friday-cursor-blink .75s steps(1) infinite; }
-@keyframes friday-cursor-blink { 50% { opacity: 0; } }
 @keyframes friday-spin { to { transform: rotate(360deg); } }
 .project-management { display: grid; gap: 12px; margin-bottom: 18px; padding: 16px; border: 1px solid rgba(62, 167, 213, .19); border-radius: 14px; background: linear-gradient(145deg, rgba(14, 40, 73, .58), rgba(6, 21, 48, .68)); }
 .project-title { margin: 4px 0 0; color: #e3effd; font-size: 15px; }
