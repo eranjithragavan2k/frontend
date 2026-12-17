@@ -79,6 +79,7 @@ export interface HealthResponse {
   chat_history_database: "connected" | "disconnected";
   database_type?: string;
   gemini: "configured" | "not_configured";
+  product_search: "configured" | "not_configured";
   timestamp: string;
 }
 
@@ -174,6 +175,13 @@ export interface FileUploadResponse {
   content_type: string;
   text_preview: string | null;
   stored: boolean;
+}
+
+export interface FilePreviewContent {
+  file_name: string;
+  size_bytes: number;
+  content_type: string;
+  content: string;
 }
 
 export interface GeminiCheckResponse {
@@ -698,6 +706,23 @@ export async function analyzeFile(
       signal,
     },
     180_000,
+  );
+}
+
+export async function previewFileContent(
+  file: File,
+  signal?: AbortSignal,
+): Promise<FilePreviewContent> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiRequest<FilePreviewContent>(
+    "/api/files/preview",
+    {
+      method: "POST",
+      body: form,
+      signal,
+    },
+    60_000,
   );
 }
 

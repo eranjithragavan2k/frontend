@@ -370,7 +370,7 @@ export default function Home() {
       case "history":
         return <HistoryPanel />;
       case "shopping":
-        return <SmartShoppingPanel connected={backendStatus === "online"} searchConfigured={productSearchConfigured} voiceAssistedMode={voiceAssistedMode} onSendToChat={handleShoppingProductSend} />;
+        return <SmartShoppingPanel connected={backendStatus === "online"} searchConfigured={productSearchConfigured} geminiConfigured={geminiConfigured} voiceAssistedMode={voiceAssistedMode} onSendToChat={handleShoppingProductSend} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
       case "files":

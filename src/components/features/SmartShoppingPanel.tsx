@@ -16,16 +16,18 @@ import {
 
 interface Props {
   connected: boolean;
+  searchConfigured: boolean;
   geminiConfigured: boolean;
   voiceAssistedMode: boolean;
-  onSendProductLink: (url: string) => void;
+  onSendToChat: (url: string) => void;
 }
 
 export default function SmartShoppingPanel({
   connected,
+  searchConfigured,
   geminiConfigured,
   voiceAssistedMode,
-  onSendProductLink,
+  onSendToChat,
 }: Props) {
   const [query, setQuery] = useState("");
   const [searchedQuery, setSearchedQuery] = useState("");
@@ -139,7 +141,7 @@ export default function SmartShoppingPanel({
           <button
             className="feature-action"
             type="submit"
-            disabled={!connected || !geminiConfigured || query.trim().length < 2 || searching || comparing}
+            disabled={!connected || !searchConfigured || query.trim().length < 2 || searching || comparing}
           >
             <Icon name="search" size={15} />
             {searching ? "Searching…" : "Search products"}
@@ -148,9 +150,9 @@ export default function SmartShoppingPanel({
       </form>
 
       {!connected && <p className="feature-error">Connect to the FRIDAY backend to search products.</p>}
-      {connected && !geminiConfigured && (
+      {connected && !searchConfigured && (
         <p className="feature-error">
-          Configure GEMINI_API_KEY in backend/.env to enable grounded product search and comparisons.
+          Configure a supported search provider in backend/.env to enable grounded product search.
         </p>
       )}
       {error && <p className="feature-error" role="alert">{error}</p>}
@@ -307,7 +309,7 @@ export default function SmartShoppingPanel({
             className="feature-action"
             type="button"
             aria-label="Send retailer link to chat"
-            onClick={() => onSendProductLink(selectedProduct.link)}
+            onClick={() => onSendToChat(selectedProduct.link)}
           >
             <Icon name="send" size={15} />
             Send
