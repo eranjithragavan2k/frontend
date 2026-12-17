@@ -552,6 +552,7 @@ export async function createWebSocketTicket(): Promise<string> {
 export async function sendChatMessage(
   message: string,
   previousInteractionId: string | null,
+  conversationId: string,
   systemPrompt?: string,
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
@@ -563,6 +564,7 @@ export async function sendChatMessage(
         message,
         previous_interaction_id:
           previousInteractionId,
+        conversation_id: conversationId,
         system_prompt: systemPrompt || null,
       }),
       signal,

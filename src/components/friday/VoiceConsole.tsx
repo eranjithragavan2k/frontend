@@ -160,6 +160,8 @@ export default function VoiceConsole({
   const [requestAbortable, setRequestAbortable] = useState(false);
   const liveSocketRef = useRef<WebSocket | null>(null);
   const pendingSocketRef = useRef<WebSocket | null>(null);
+  const audioSessionRotatingRef = useRef(false);
+  const rotationAudioBufferRef = useRef<ArrayBuffer[]>([]);
   const microphoneStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -173,6 +175,7 @@ export default function VoiceConsole({
   });
   const startAttemptRef = useRef(0);
   const sessionIdleTimerRef = useRef<number | null>(null);
+  const rotateLiveAudioSessionRef = useRef<(() => Promise<void>) | null>(null);
   const resetChatStateOnNextInputRef = useRef(false);
   const conversationEpochRef = useRef(conversationEpoch);
   const activeRequestRef = useRef<AbortController | null>(null);
@@ -224,6 +227,8 @@ export default function VoiceConsole({
     ]);
     liveSocketRef.current = null;
     pendingSocketRef.current = null;
+    audioSessionRotatingRef.current = false;
+    rotationAudioBufferRef.current = [];
     setVoiceSessionActive(false);
     for (const socket of sockets) {
       if (socket && socket.readyState < WebSocket.CLOSING) {
@@ -419,15 +424,11 @@ export default function VoiceConsole({
         sessionIdleTimerRef.current = window.setTimeout(() => {
           sessionIdleTimerRef.current = null;
           if (!liveSocketRef.current) return;
-          resetChatStateOnNextInputRef.current = true;
-          transcriptMessageIdsRef.current = { user: null, assistant: null };
-          setInteractionId(null);
-          onNewThread();
+          void rotateLiveAudioSessionRef.current?.();
         }, THREAD_IDLE_THRESHOLD_MS);
       }
     }
   }, [
-    onNewThread,
     onUserInput,
     stopAssistantPlayback,
     stopLiveAudio,
@@ -556,6 +557,12 @@ export default function VoiceConsole({
     if (!oldSocket || !audioContextRef.current) return;
     const attempt = startAttemptRef.current;
     fallbackModeRef.current = false;
+    audioSessionRotatingRef.current = true;
+    rotationAudioBufferRef.current = [];
+    resetChatStateOnNextInputRef.current = true;
+    transcriptMessageIdsRef.current = { user: null, assistant: null };
+    setInteractionId(null);
+    onNewThread();
     for (const source of playbackSourcesRef.current) {
       try {
         source.stop();
@@ -569,15 +576,18 @@ export default function VoiceConsole({
     try {
       const nextSocket = await connectLiveAudioSocket(attempt);
       if (!nextSocket || attempt !== startAttemptRef.current) return;
+      for (const audio of rotationAudioBufferRef.current) {
+        if (nextSocket.readyState === WebSocket.OPEN) nextSocket.send(audio);
+      }
+      rotationAudioBufferRef.current = [];
+      audioSessionRotatingRef.current = false;
       if (oldSocket !== nextSocket && oldSocket.readyState < WebSocket.CLOSING) {
         oldSocket.close(1000, "Starting a new chat");
       }
-      resetChatStateOnNextInputRef.current = true;
-      transcriptMessageIdsRef.current = { user: null, assistant: null };
-      setInteractionId(null);
-      onNewThread();
     } catch (rotationError) {
       if (attempt !== startAttemptRef.current) return;
+      audioSessionRotatingRef.current = false;
+      rotationAudioBufferRef.current = [];
       stopLiveAudio();
       setError(
         rotationError instanceof Error
@@ -587,6 +597,8 @@ export default function VoiceConsole({
       setVoiceStatus("error");
     }
   }, [connectLiveAudioSocket, onNewThread, stopLiveAudio]);
+  rotateLiveAudioSessionRef.current = rotateLiveAudioSession;
+
   const startLiveAudio = async () => {
     if (!connected) {
       setError("The FRIDAY backend is offline. Start it before using live audio.");
@@ -609,6 +621,8 @@ export default function VoiceConsole({
     let context: AudioContext | undefined;
     let processor: ScriptProcessorNode | undefined;
     let muteGain: GainNode | undefined;
+    audioSessionRotatingRef.current = false;
+    rotationAudioBufferRef.current = [];
     fallbackModeRef.current = false;
     setError("");
     setVoiceStatus("connecting");
@@ -656,6 +670,12 @@ export default function VoiceConsole({
       let speechActive = false;
 
       const sendAudio = (audio: ArrayBuffer) => {
+        if (audioSessionRotatingRef.current) {
+          if (rotationAudioBufferRef.current.length < 2_000) {
+            rotationAudioBufferRef.current.push(audio);
+          }
+          return;
+        }
         const activeSocket = liveSocketRef.current;
         if (
           attempt !== startAttemptRef.current ||
@@ -695,6 +715,10 @@ export default function VoiceConsole({
           if (voiceDetected) {
             speechCandidateFrames += 1;
             if (speechCandidateFrames >= vadStartFrames) {
+              if (sessionIdleTimerRef.current !== null) {
+                window.clearTimeout(sessionIdleTimerRef.current);
+                sessionIdleTimerRef.current = null;
+              }
               speechActive = true;
               silenceFrames = 0;
               preRollFrames.forEach(sendAudio);
@@ -1023,13 +1047,13 @@ export default function VoiceConsole({
       activeRequestRef.current?.abort();
       activeRequestRef.current = null;
       setRequestAbortable(false);
+      onNewThread();
     }
     setMessages([]);
     setInteractionId(null);
     setEditingMessageId(null);
     setError("");
     setVoiceStatus(liveAudioActive ? "listening" : "ready");
-    onNewThread();
   };
 
   return (

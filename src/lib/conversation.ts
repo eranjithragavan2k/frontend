@@ -1,4 +1,4 @@
-export const THREAD_IDLE_THRESHOLD_MS = 45_000;
+export const THREAD_IDLE_THRESHOLD_MS = 8_000;
 
 export function isConversationIdle(
   lastInputAt: number | null,
