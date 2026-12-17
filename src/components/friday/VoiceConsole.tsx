@@ -154,7 +154,6 @@ export default function VoiceConsole({
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("ready");
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [error, setError] = useState("");
-  const [voiceNotice, setVoiceNotice] = useState("");
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -261,7 +260,6 @@ export default function VoiceConsole({
     suppressAssistantOutputRef.current = false;
     fallbackModeRef.current = false;
     resetChatStateOnNextInputRef.current = false;
-    setVoiceNotice("");
   }, []);
 
   const stopAssistantPlayback = useCallback(() => {
@@ -333,7 +331,6 @@ export default function VoiceConsole({
     if (message.type === "fallback") {
       fallbackModeRef.current = message.mode !== "live";
       setError("");
-      setVoiceNotice(message.message || "Switched to turn-based voice fallback.");
       const partialAssistantId = transcriptMessageIdsRef.current.assistant;
       if (partialAssistantId) {
         setMessages((previous) => previous.filter((item) => item.id !== partialAssistantId));
@@ -559,7 +556,6 @@ export default function VoiceConsole({
     if (!oldSocket || !audioContextRef.current) return;
     const attempt = startAttemptRef.current;
     fallbackModeRef.current = false;
-    setVoiceNotice("");
     for (const source of playbackSourcesRef.current) {
       try {
         source.stop();
@@ -615,7 +611,6 @@ export default function VoiceConsole({
     let muteGain: GainNode | undefined;
     fallbackModeRef.current = false;
     setError("");
-    setVoiceNotice("");
     setVoiceStatus("connecting");
 
     try {
@@ -1017,7 +1012,6 @@ export default function VoiceConsole({
 
   const startNewChat = () => {
     window.speechSynthesis?.cancel();
-    setVoiceNotice("");
     const liveAudioActive = liveSocketRef.current !== null;
     if (liveAudioActive) {
       if (sessionIdleTimerRef.current !== null) {
@@ -1160,7 +1154,6 @@ export default function VoiceConsole({
             </div>
           )}
           {error && <p className="console-error" role="alert">{error}</p>}
-          {voiceNotice && <p className="console-edit-note" role="status">{voiceNotice}</p>}
           {editingMessageId && (
             <p className="console-edit-note" role="status">
               Regenerating replaces this reply and removes later messages in the current chat.
