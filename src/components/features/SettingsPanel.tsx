@@ -67,10 +67,6 @@ export default function SettingsPanel({
   const [voiceMessage, setVoiceMessage] = useState("");
 
   useEffect(() => {
-    setVoiceProfileDraft(voiceProfileId);
-  }, [voiceProfileId]);
-
-  useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const updateVoices = () => setAvailableVoices(window.speechSynthesis.getVoices());
     updateVoices();

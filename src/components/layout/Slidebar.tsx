@@ -22,7 +22,7 @@ const navigation = [
   {
     title: "AUTOMATION",
     items: [
-      { name: "System Monitor", icon: "monitor" },
+      { name: "System Status", icon: "monitor" },
       { name: "Browser Automation", icon: "globe" },
     ],
   },
@@ -30,7 +30,6 @@ const navigation = [
     title: "AI WORKSPACE",
     items: [
       { name: "Developer Studio", icon: "code" },
-      { name: "Smart Shopping", icon: "shoppingCart" },
       { name: "History", icon: "history" },
       { name: "Memory", icon: "brain" },
     ],

@@ -5,17 +5,15 @@ import Image from "next/image";
 
 import AuthPanel from "@/components/auth/AuthPanel";
 import ChatPanel from "@/components/chat/ChatPanel";
-import FileUploadPanel from "@/components/features/FileUploadPanel";
 import HistoryPanel from "@/components/features/HistoryPanel";
 import RemindersPanel from "@/components/features/RemindersPanel";
-import SmartShoppingPanel from "@/components/features/SmartShoppingPanel";
 import SettingsPanel from "@/components/features/SettingsPanel";
-import SystemMonitorPanel from "@/components/features/SystemMonitorPanel";
+import SystemStatusPanel from "@/components/features/SystemStatusPanel";
 import WebsiteAnalyzerPanel from "@/components/features/WebsiteAnalyzerPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { ApiRequestError, analyzeFile, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
+import { ApiRequestError, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
 import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
@@ -71,20 +69,17 @@ export default function Home() {
   const [backendStatus, setBackendStatus] = useState<"online" | "offline" | "checking">("checking");
   const [historyDatabaseConnected, setHistoryDatabaseConnected] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
-  const [productSearchConfigured, setProductSearchConfigured] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [draft, setDraft] = usePersistentDraft(
     `friday-chat-draft:${currentUser?.id ?? "guest"}`,
   );
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
   const [speakReplies, setSpeakReplies] = useState(false);
   const [voiceProfileId, setVoiceProfileId] = useState<VoiceProfileId>(
     DEFAULT_VOICE_PROFILE_ID,
   );
-  const [voiceAssistedMode, setVoiceAssistedMode] = useState(false);
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -95,7 +90,6 @@ export default function Home() {
     let active = true;
     const handleAuthExpired = () => {
       setCurrentUser(null);
-      setSelectedFiles([]);
       conversationRef.current = {
         lastInputAt: null,
         conversationId: crypto.randomUUID(),
@@ -132,13 +126,9 @@ export default function Home() {
 
   useEffect(() => {
     if (!currentUser) {
-      setSettingsLoaded(false);
-      setSettingsLoadedFor(null);
       return;
     }
 
-    setSettingsLoaded(false);
-    setSettingsLoadedFor(null);
     const timer = window.setTimeout(() => {
       setSpeakReplies(readBoolean(scopedPreferenceKey(SPEAK_KEY, currentUser.id), false));
       setVoiceProfileId(normalizeVoiceProfileId(
@@ -205,7 +195,6 @@ export default function Home() {
           setBackendStatus(health.status === "online" ? "online" : "offline");
           setHistoryDatabaseConnected(health.chat_history_database === "connected");
           setGeminiConfigured(health.gemini === "configured");
-          setProductSearchConfigured(health.product_search === "configured");
           setBackendError("");
         }
       } catch (error) {
@@ -213,7 +202,6 @@ export default function Home() {
           setBackendStatus("offline");
           setHistoryDatabaseConnected(false);
           setGeminiConfigured(false);
-          setProductSearchConfigured(false);
           setBackendError(
             error instanceof Error
               ? error.message
@@ -243,7 +231,6 @@ export default function Home() {
       message: string,
       _previousInteractionId: string | null,
       signal?: AbortSignal,
-      file?: File | File[] | null,
     ): Promise<ChatResponse> => {
       const now = Date.now();
       const session = conversationRef.current;
@@ -259,48 +246,38 @@ export default function Home() {
       const interactionId = null;
 
       let result: ChatResponse;
-      if (file) {
-        result = await analyzeFile(
-          file,
+      const websiteUrl = resolveWebsiteUrl(message);
+      if (websiteUrl) {
+        const tab = window.open("about:blank", "_blank");
+        const siteName = new URL(websiteUrl).hostname.replace(/^www\./, "");
+        const reply = tab
+          ? `Opening ${siteName}.`
+          : `Your browser blocked a new tab for ${siteName}. Use the link below.`;
+        try {
+          await recordConversationTurn(message, reply, signal);
+        } catch (error) {
+          tab?.close();
+          throw error;
+        }
+        if (tab) {
+          tab.opener = null;
+          tab.location.replace(websiteUrl);
+        }
+        result = {
+          reply,
+          model: "Website navigation",
+          interaction_id: interactionId ?? "",
+          history_saved: true,
+          ...(!tab ? { navigation_url: websiteUrl } : {}),
+        };
+      } else {
+        result = await sendChatMessage(
           message,
           interactionId,
+          conversationId,
           systemPrompt,
           signal,
         );
-      } else {
-        const websiteUrl = resolveWebsiteUrl(message);
-        if (websiteUrl) {
-          const tab = window.open("about:blank", "_blank");
-          const siteName = new URL(websiteUrl).hostname.replace(/^www\./, "");
-          const reply = tab
-            ? `Opening ${siteName}.`
-            : `Your browser blocked a new tab for ${siteName}. Use the link below.`;
-          try {
-            await recordConversationTurn(message, reply, signal);
-          } catch (error) {
-            tab?.close();
-            throw error;
-          }
-          if (tab) {
-            tab.opener = null;
-            tab.location.replace(websiteUrl);
-          }
-          result = {
-            reply,
-            model: "Website navigation",
-            interaction_id: interactionId ?? "",
-            history_saved: true,
-            ...(!tab ? { navigation_url: websiteUrl } : {}),
-          };
-        } else {
-          result = await sendChatMessage(
-            message,
-            interactionId,
-            conversationId,
-            systemPrompt,
-            signal,
-          );
-        }
       }
 
       if (session.conversationId === conversationId) {
@@ -351,10 +328,6 @@ export default function Home() {
       setActiveFeature(nextFeature);
     }
   }, [activeFeature]);
-  const handleShoppingProductSend = useCallback(
-    (message: string) => handleSend(message, null),
-    [handleSend],
-  );
   const goBack = useCallback(() => {
     const previousFeature = navigationHistory.at(-1);
     if (!previousFeature) return;
@@ -363,7 +336,6 @@ export default function Home() {
   }, [navigationHistory]);
   const handleAuthenticated = useCallback((user: AuthUser) => {
     setCurrentUser(user);
-    setSelectedFiles([]);
     conversationRef.current = {
       lastInputAt: null,
       conversationId: crypto.randomUUID(),
@@ -377,7 +349,6 @@ export default function Home() {
     try {
       await logoutAccount();
       setCurrentUser(null);
-      setSelectedFiles([]);
       conversationRef.current = {
         lastInputAt: null,
         conversationId: crypto.randomUUID(),
@@ -403,16 +374,12 @@ export default function Home() {
         return <div className="content-narrow"><ChatPanel key={conversationEpoch} connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} onNewThread={startNewThread} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
       case "history":
         return <HistoryPanel />;
-      case "shopping":
-        return <SmartShoppingPanel connected={backendStatus === "online"} searchConfigured={productSearchConfigured} geminiConfigured={geminiConfigured} voiceAssistedMode={voiceAssistedMode} onSendToChat={handleShoppingProductSend} />;
       case "website":
         return <WebsiteAnalyzerPanel />;
-      case "files":
-        return <FileUploadPanel connected={backendStatus === "online"} selectedFiles={selectedFiles} onFilesChange={setSelectedFiles} systemPrompt={systemPrompt} />;
       case "reminders":
         return <RemindersPanel />;
       case "system":
-        return <SystemMonitorPanel />;
+        return <SystemStatusPanel />;
       case "settings":
         return <SettingsPanel connected={backendStatus === "online"} historyDatabaseConnected={historyDatabaseConnected} geminiConfigured={geminiConfigured} speakReplies={speakReplies} voiceProfileId={voiceProfileId} themeId={themeId} systemPrompt={systemPrompt} onSystemPromptChange={setSystemPrompt} onThemeChange={setThemeId} onSpeakReplies={setSpeakReplies} onVoiceProfileChange={setVoiceProfileId} />;
     }
@@ -508,7 +475,6 @@ export default function Home() {
             onSend={handleSend}
             onNewThread={startNewThread}
             onUserInput={markVoiceInput}
-            onVoiceModeChange={setVoiceAssistedMode}
             onRadioChange={handleRadioChange}
             onConnectDevice={handleConnectDevice}
           />

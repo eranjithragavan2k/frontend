@@ -79,7 +79,6 @@ export interface HealthResponse {
   chat_history_database: "connected" | "disconnected";
   database_type?: string;
   gemini: "configured" | "not_configured";
-  product_search: "configured" | "not_configured";
   timestamp: string;
 }
 
@@ -96,67 +95,6 @@ export interface ChatResponse {
   new_thread?: boolean;
   navigation_url?: string;
   image_data_url?: string;
-}
-
-export type StudyQuestionType = "mcq" | "short_text" | "long_text";
-
-export interface StudyQuestion {
-  type: StudyQuestionType;
-  question: string;
-  options: string[];
-  correct_answer: string;
-  explanation: string;
-}
-
-export interface StudyMediaImage {
-  url: string;
-  source_url: string;
-  alt_text: string;
-}
-
-export interface FileStudySection {
-  index: number;
-  filename: string;
-  label: string;
-  analysis: string;
-  key_topics: string[];
-  youtube_videos: Array<{ url: string; title: string }>;
-  youtube_search_url: string;
-  images: StudyMediaImage[];
-  google_images_search_url: string;
-}
-
-export interface FileStudyResponse {
-  filename: string;
-  filenames: string[];
-  analysis: string;
-  model: string;
-  interaction_id: string;
-  history_saved: boolean;
-  key_topics: string[];
-  questions: StudyQuestion[];
-  youtube_videos: Array<{ url: string; title: string }>;
-  images: StudyMediaImage[];
-  depth: string;
-  sections: FileStudySection[];
-}
-
-export type FileStudyStreamEvent =
-  | {
-      type: "progress";
-      phase: string;
-      message?: string;
-      section?: number;
-      filename?: string;
-      label?: string;
-    }
-  | { type: "section"; section: FileStudySection }
-  | { type: "complete"; result: Omit<FileStudyResponse, "sections"> }
-  | { type: "error"; message: string };
-
-export interface AssessmentGrade {
-  correct: boolean;
-  feedback: string;
 }
 
 export function extractImagePrompt(message: string): string | null {
@@ -195,21 +133,6 @@ export interface SystemStatsResponse {
   timestamp: string;
 }
 
-export interface FileUploadResponse {
-  file_name: string;
-  size_bytes: number;
-  content_type: string;
-  text_preview: string | null;
-  stored: boolean;
-}
-
-export interface FilePreviewContent {
-  file_name: string;
-  size_bytes: number;
-  content_type: string;
-  content: string;
-}
-
 export interface GeminiCheckResponse {
   status: "connected";
   model: string;
@@ -221,56 +144,6 @@ export interface StoredChatHistoryEntry {
   answer: string;
   model?: string;
   created_at: string;
-}
-
-export interface ShoppingProduct {
-  id: string;
-  name: string;
-  price: string;
-  source: string;
-  link: string;
-  image_url: string | null;
-  offers: ShoppingOffer[];
-}
-
-export interface ShoppingSource {
-  title: string;
-  url: string;
-  image_url: string | null;
-}
-
-export interface EducationalImage {
-  url: string;
-  source_url: string;
-  alt_text: string;
-}
-
-export interface ShoppingOffer {
-  site: string;
-  title: string;
-  price: string;
-  total: string | null;
-  shipping: string | null;
-  link: string;
-  image_url: string | null;
-}
-
-export interface ShoppingSearchResponse {
-  query: string;
-  category: "educational" | "shopping" | "general";
-  answer: string | null;
-  best_image: EducationalImage | null;
-  best_match_id: string | null;
-  best_match_reason: string | null;
-  products: ShoppingProduct[];
-  sources: ShoppingSource[];
-}
-
-export interface ShoppingCompareResponse {
-  product_name: string;
-  offers: ShoppingOffer[];
-  recommendation: string;
-  sources: ShoppingSource[];
 }
 
 export interface ProjectEntry {
@@ -675,84 +548,8 @@ export async function importChatHistory(
 }
 
 // ==========================================
-// SMART SHOPPING
+// IMAGE GENERATION
 // ==========================================
-
-export async function searchShoppingProducts(
-  query: string,
-  signal?: AbortSignal,
-): Promise<ShoppingSearchResponse> {
-  return apiRequest<ShoppingSearchResponse>(
-    "/api/shopping/search",
-    {
-      method: "POST",
-      body: JSON.stringify({ query }),
-      signal,
-    },
-    45_000,
-  );
-}
-
-export async function compareShoppingProduct(
-  query: string,
-  productName: string,
-  signal?: AbortSignal,
-): Promise<ShoppingCompareResponse> {
-  return apiRequest<ShoppingCompareResponse>(
-    "/api/shopping/compare",
-    {
-      method: "POST",
-      body: JSON.stringify({ query, product_name: productName }),
-      signal,
-    },
-    90_000,
-  );
-}
-
-export async function analyzeFile(
-  files: File | File[],
-  message: string,
-  previousInteractionId: string | null,
-  systemPrompt?: string,
-  signal?: AbortSignal,
-): Promise<ChatResponse & { filename: string }> {
-  const form = new FormData();
-  for (const file of Array.isArray(files) ? files : [files]) {
-    form.append("files", file);
-  }
-  form.append("message", message);
-  if (previousInteractionId) {
-    form.append("previous_interaction_id", previousInteractionId);
-  }
-  if (systemPrompt) form.append("system_prompt", systemPrompt);
-
-  return apiRequest<ChatResponse & { filename: string }>(
-    "/api/files/analyze",
-    {
-      method: "POST",
-      body: form,
-      signal,
-    },
-    180_000,
-  );
-}
-
-export async function previewFileContent(
-  file: File,
-  signal?: AbortSignal,
-): Promise<FilePreviewContent> {
-  const form = new FormData();
-  form.append("file", file);
-  return apiRequest<FilePreviewContent>(
-    "/api/files/preview",
-    {
-      method: "POST",
-      body: form,
-      signal,
-    },
-    60_000,
-  );
-}
 
 export async function generateImage(
   prompt: string,
@@ -769,115 +566,7 @@ export async function generateImage(
   );
 }
 
-export async function createFileStudy(
-  files: File | File[],
-  message: string,
-  minimum: number,
-  maximum: number,
-  questionTypes: StudyQuestionType[],
-  depth: string,
-  systemPrompt?: string,
-  signal?: AbortSignal,
-  onEvent?: (event: FileStudyStreamEvent) => void,
-): Promise<FileStudyResponse> {
-  const form = new FormData();
-  for (const file of Array.isArray(files) ? files : [files]) {
-    form.append("files", file);
-  }
-  form.append("message", message);
-  form.append("minimum", String(minimum));
-  form.append("maximum", String(maximum));
-  form.append("question_types", questionTypes.join(","));
-  form.append("depth", depth);
-  if (systemPrompt) form.append("system_prompt", systemPrompt);
-  const ticket = await createWebSocketTicket();
-  const backendOrigin = new URL(configuredBackendUrl).origin;
-  const response = await fetch(`${backendOrigin}/api/files/study/stream`, {
-    method: "POST",
-    headers: {
-      Accept: "application/x-ndjson",
-      Authorization: `Bearer ${ticket}`,
-    },
-    body: form,
-    signal,
-    cache: "no-store",
-    credentials: "omit",
-  });
-  if (!response.ok) {
-    throw new Error(await getErrorMessage(response));
-  }
-  if (!response.body) {
-    throw new Error("The backend did not open the document analysis stream.");
-  }
-
-  const sections: FileStudySection[] = [];
-  const completion: { value: Omit<FileStudyResponse, "sections"> | null } = {
-    value: null,
-  };
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let pending = "";
-
-  const handleLine = (line: string) => {
-    if (!line.trim()) return;
-    let event: FileStudyStreamEvent;
-    try {
-      event = JSON.parse(line) as FileStudyStreamEvent;
-    } catch {
-      throw new Error("The backend sent an invalid document analysis event.");
-    }
-    onEvent?.(event);
-    if (event.type === "section") sections.push(event.section);
-    if (event.type === "complete") completion.value = event.result;
-    if (event.type === "error") throw new Error(event.message);
-  };
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      pending += decoder.decode(value, { stream: !done });
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) handleLine(line);
-      if (done) break;
-    }
-    if (pending.trim()) handleLine(pending);
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    reader.releaseLock();
-  }
-  const completed = completion.value;
-  if (!completed) {
-    throw new Error("Document processing ended before a final result was returned.");
-  }
-  return { ...completed, sections };
-}
-
-export async function gradeAssessment(
-  submissions: Array<{
-    question: string;
-    type: StudyQuestionType;
-    expected_answer: string;
-    response: string;
-  }>,
-  signal?: AbortSignal,
-): Promise<{ results: AssessmentGrade[] }> {
-  return apiRequest(
-    "/api/files/grade",
-    {
-      method: "POST",
-      body: JSON.stringify({ submissions }),
-      signal,
-    },
-    60_000,
-  );
-}
-
-// ==========================================
 // PROJECT AUTOMATION
-// ==========================================
 
 export async function listProjects(): Promise<{
   root: string;
@@ -1025,7 +714,7 @@ export async function connectSavedDevice(
 }
 
 // ==========================================
-// SYSTEM MONITOR
+// SYSTEM STATUS
 // ==========================================
 
 export async function getSystemStats(): Promise<SystemStatsResponse> {
@@ -1036,30 +725,7 @@ export async function getSystemStats(): Promise<SystemStatsResponse> {
   );
 }
 
-// ==========================================
-// FILE UPLOAD
-// ==========================================
-
-export async function uploadFile(
-  file: File
-): Promise<FileUploadResponse> {
-  const form = new FormData();
-
-  form.append("file", file);
-
-  return apiRequest<FileUploadResponse>(
-    "/api/files/upload",
-    {
-      method: "POST",
-      body: form,
-    },
-    60_000
-  );
-}
-
-// ==========================================
 // WEBSOCKET CONNECTION
-// ==========================================
 
 export function connectFridayWebSocket(
   onMessage: (data: unknown) => void,
