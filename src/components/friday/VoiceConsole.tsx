@@ -472,7 +472,11 @@ export default function VoiceConsole({
     }
 
     const role = message.role;
-    if (role === "user" && pendingTranscriptionTimeoutRef.current !== null) {
+    if (
+      role === "user" &&
+      message.finished &&
+      pendingTranscriptionTimeoutRef.current !== null
+    ) {
       window.clearTimeout(pendingTranscriptionTimeoutRef.current);
       pendingTranscriptionTimeoutRef.current = null;
       awaitingTranscriptionRef.current = false;
@@ -971,7 +975,7 @@ export default function VoiceConsole({
             console.warn("FRIDAY did not receive a voice transcript", {
               voiceSessionId: voiceSessionIdRef.current,
             });
-            setError("FRIDAY did not receive a transcript for that utterance. Please try again.");
+            setError("FRIDAY did not receive a complete transcript for that utterance. Please try again.");
             setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
           }, LIVE_AUDIO_TRANSCRIPTION_TIMEOUT_MS);
           setVoiceStatus("PROCESSING");
