@@ -103,7 +103,7 @@ export default function Home() {
       };
       setAuthChecking(false);
       setActiveFeature("home");
-      setAuthError("Your session expired after 48 hours without activity. Sign in again.");
+      setAuthError("Your sign-in session is unavailable or has expired. Sign in again to continue.");
     };
     window.addEventListener("friday:auth-expired", handleAuthExpired);
     void getCurrentAccount()
