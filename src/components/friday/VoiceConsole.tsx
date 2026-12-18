@@ -26,6 +26,9 @@ type VoiceStatus =
   | "ERROR"
   | "DISCONNECTED";
 const LIVE_AUDIO_JITTER_BUFFER_SECONDS = 0.04;
+const LIVE_AUDIO_READY_TIMEOUT_MS = 70_000;
+const LIVE_AUDIO_TRANSCRIPTION_TIMEOUT_MS = 60_000;
+const LIVE_AUDIO_RECONNECT_DELAYS_MS = [0, 1_000, 2_000, 4_000] as const;
 
 interface Props {
   visible: boolean;
@@ -180,11 +183,17 @@ export default function VoiceConsole({
   const playbackTimeRef = useRef(0);
   const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>());
   const assistantOutputActiveRef = useRef(false);
+  const assistantTranscriptRef = useRef("");
+  const turnAudioChunkCountRef = useRef(0);
   const transcriptMessageIdsRef = useRef<Record<"user" | "assistant", string | null>>({
     user: null,
     assistant: null,
   });
   const startAttemptRef = useRef(0);
+  const voiceSessionIdRef = useRef<string | null>(null);
+  const outputAudioChunkCountRef = useRef(0);
+  const pendingTranscriptionTimeoutRef = useRef<number | null>(null);
+  const awaitingTranscriptionRef = useRef(false);
   const resetChatStateOnNextInputRef = useRef(false);
   const conversationEpochRef = useRef(conversationEpoch);
   const activeRequestRef = useRef<AbortController | null>(null);
@@ -238,6 +247,15 @@ export default function VoiceConsole({
     liveSocketRef.current = null;
     pendingSocketRef.current = null;
     sessionResumptionHandleRef.current = null;
+    voiceSessionIdRef.current = null;
+    outputAudioChunkCountRef.current = 0;
+    assistantTranscriptRef.current = "";
+    turnAudioChunkCountRef.current = 0;
+    if (pendingTranscriptionTimeoutRef.current !== null) {
+      window.clearTimeout(pendingTranscriptionTimeoutRef.current);
+      pendingTranscriptionTimeoutRef.current = null;
+    }
+    awaitingTranscriptionRef.current = false;
     reconnectAudioBufferRef.current = [];
     reconnectingRef.current = false;
     audioSessionRotatingRef.current = false;
@@ -301,6 +319,8 @@ export default function VoiceConsole({
       if (!context || data.byteLength < 2) return;
 
       const sampleCount = Math.floor(data.byteLength / 2);
+      outputAudioChunkCountRef.current += 1;
+      turnAudioChunkCountRef.current += 1;
       const audioBuffer = context.createBuffer(1, sampleCount, 24_000);
       const samples = audioBuffer.getChannelData(0);
       const view = new DataView(data);
@@ -318,6 +338,16 @@ export default function VoiceConsole({
         context.currentTime + LIVE_AUDIO_JITTER_BUFFER_SECONDS,
       );
       source.start(startAt);
+      if (
+        outputAudioChunkCountRef.current === 1 ||
+        outputAudioChunkCountRef.current % 100 === 0
+      ) {
+        console.debug("FRIDAY live audio playback started", {
+          voiceSessionId: voiceSessionIdRef.current,
+          chunkCount: outputAudioChunkCountRef.current,
+          bytes: data.byteLength,
+        });
+      }
       playbackTimeRef.current = startAt + audioBuffer.duration;
       playbackSourcesRef.current.add(source);
       source.onended = () => {
@@ -365,6 +395,8 @@ export default function VoiceConsole({
 
     if (message.type === "fallback") {
       fallbackModeRef.current = message.mode !== "live";
+      assistantTranscriptRef.current = "";
+      turnAudioChunkCountRef.current = 0;
       setError("");
       const partialAssistantId = transcriptMessageIdsRef.current.assistant;
       if (partialAssistantId) {
@@ -376,12 +408,44 @@ export default function VoiceConsole({
     }
 
     if (message.type === "processing") {
+      if (pendingTranscriptionTimeoutRef.current !== null) {
+        window.clearTimeout(pendingTranscriptionTimeoutRef.current);
+        pendingTranscriptionTimeoutRef.current = null;
+      }
+      awaitingTranscriptionRef.current = false;
       setError("");
       setVoiceStatus("PROCESSING");
       return;
     }
 
     if (message.type === "listening") {
+      if (pendingTranscriptionTimeoutRef.current !== null) {
+        window.clearTimeout(pendingTranscriptionTimeoutRef.current);
+        pendingTranscriptionTimeoutRef.current = null;
+      }
+      awaitingTranscriptionRef.current = false;
+      const assistantText = assistantTranscriptRef.current.trim();
+      if (
+        !fallbackModeRef.current &&
+        turnAudioChunkCountRef.current === 0 &&
+        assistantText
+      ) {
+        assistantOutputActiveRef.current = true;
+        const started = speak(
+          assistantText,
+          voiceProfileId,
+          () => setVoiceStatus("ASSISTANT_SPEAKING"),
+          () => {
+            assistantOutputActiveRef.current = false;
+            setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
+          },
+        );
+        if (started) {
+          setVoiceStatus("ASSISTANT_SPEAKING");
+          return;
+        }
+        assistantOutputActiveRef.current = false;
+      }
       if (playbackSourcesRef.current.size === 0 && !assistantOutputActiveRef.current) {
         setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
       }
@@ -389,6 +453,11 @@ export default function VoiceConsole({
     }
 
     if (message.type === "turn_error") {
+      if (pendingTranscriptionTimeoutRef.current !== null) {
+        window.clearTimeout(pendingTranscriptionTimeoutRef.current);
+        pendingTranscriptionTimeoutRef.current = null;
+      }
+      awaitingTranscriptionRef.current = false;
       setError(message.message || "The fallback voice turn could not be completed.");
       setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
       return;
@@ -403,8 +472,21 @@ export default function VoiceConsole({
     }
 
     const role = message.role;
+    if (role === "user" && pendingTranscriptionTimeoutRef.current !== null) {
+      window.clearTimeout(pendingTranscriptionTimeoutRef.current);
+      pendingTranscriptionTimeoutRef.current = null;
+      awaitingTranscriptionRef.current = false;
+    }
+    if (role === "user" && message.finished) {
+      assistantTranscriptRef.current = "";
+      turnAudioChunkCountRef.current = 0;
+    }
     if (role === "assistant" && suppressAssistantOutputRef.current) return;
     if (role === "assistant") {
+      assistantTranscriptRef.current = mergeTranscript(
+        assistantTranscriptRef.current,
+        message.text,
+      );
       if (!message.finished) setVoiceStatus("ASSISTANT_SPEAKING");
       assistantOutputActiveRef.current = !message.finished;
       if (message.finished && fallbackModeRef.current) {
@@ -466,6 +548,8 @@ export default function VoiceConsole({
     const ticket = await createWebSocketTicket();
     if (attempt !== startAttemptRef.current) return null;
 
+    const voiceSessionId = voiceSessionIdRef.current ?? crypto.randomUUID();
+    voiceSessionIdRef.current = voiceSessionId;
     const audioSocket = new WebSocket(AUDIO_WS_URL);
     audioSocket.binaryType = "arraybuffer";
     pendingSocketRef.current = audioSocket;
@@ -473,8 +557,8 @@ export default function VoiceConsole({
       let ready = false;
       let settled = false;
       const timeout = window.setTimeout(() => {
-        fail(new Error("Timed out connecting to Gemini live audio."));
-      }, 20_000);
+        fail(new Error("Timed out waiting for live-audio initialization."));
+      }, LIVE_AUDIO_READY_TIMEOUT_MS);
       const fail = (error: Error) => {
         if (settled) return;
         settled = true;
@@ -495,6 +579,7 @@ export default function VoiceConsole({
           audioSocket.send(JSON.stringify({
             type: "start",
             ticket,
+            voice_session_id: voiceSessionId,
             system_prompt: systemPrompt,
             voice_profile: voiceProfileId,
             ...(resumeSession && sessionResumptionHandleRef.current
@@ -510,6 +595,7 @@ export default function VoiceConsole({
         } catch {
           fail(new Error("Could not initialize FRIDAY's live-audio session."));
         }
+        console.info("FRIDAY live audio WebSocket opened", { voiceSessionId });
       };
       audioSocket.onmessage = (event: MessageEvent<unknown>) => {
         if (typeof event.data === "string") {
@@ -564,12 +650,20 @@ export default function VoiceConsole({
         if (!ready) {
           fail(new Error("Could not connect to FRIDAY's live-audio WebSocket."));
         } else if (liveSocketRef.current === audioSocket) {
+          console.warn("FRIDAY live audio WebSocket error", { voiceSessionId });
           reconnectHandlerRef.current?.(audioSocket);
         }
       };
-      audioSocket.onclose = () => {
+      audioSocket.onclose = (event) => {
+        console.info("FRIDAY live audio WebSocket closed", {
+          voiceSessionId,
+          code: event.code,
+        });
         if (!ready) {
-          fail(new Error("FRIDAY closed the live-audio connection before it was ready."));
+          fail(new Error(
+            event.reason ||
+            "FRIDAY closed the live-audio connection before it was ready.",
+          ));
         } else if (liveSocketRef.current === audioSocket) {
           reconnectHandlerRef.current?.(audioSocket);
         }
@@ -596,13 +690,16 @@ export default function VoiceConsole({
     setError("Live voice connection interrupted. Reconnecting…");
     setVoiceStatus("RECONNECTING");
     const attempt = startAttemptRef.current;
+    const voiceSessionId = voiceSessionIdRef.current;
+    console.info("FRIDAY live audio reconnection started", { voiceSessionId });
 
     void (async () => {
-      const delays = [0, 700, 1_500];
-      for (let index = 0; index < delays.length; index += 1) {
+      let lastReconnectError: unknown;
+      for (let index = 0; index < LIVE_AUDIO_RECONNECT_DELAYS_MS.length; index += 1) {
         if (attempt !== startAttemptRef.current || !audioContextRef.current) return;
-        if (delays[index]) {
-          await new Promise((resolve) => window.setTimeout(resolve, delays[index]));
+        const delay = LIVE_AUDIO_RECONNECT_DELAYS_MS[index];
+        if (delay) {
+          await new Promise((resolve) => window.setTimeout(resolve, delay));
         }
         try {
           const socket = await connectLiveAudioSocket(attempt, true);
@@ -614,16 +711,37 @@ export default function VoiceConsole({
           reconnectingRef.current = false;
           setError("");
           setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
+          console.info("FRIDAY live audio reconnection completed", {
+            voiceSessionId,
+            attempt: index + 1,
+          });
           return;
-        } catch {
-          // A stale resumption token may be rejected; the next attempt starts a fresh session.
-          sessionResumptionHandleRef.current = null;
+        } catch (error) {
+          lastReconnectError = error;
+          if (
+            error instanceof Error &&
+            /session resumption handle is invalid|session resumption handle has expired/i.test(
+              error.message,
+            )
+          ) {
+            sessionResumptionHandleRef.current = null;
+          }
+          console.warn("FRIDAY live audio reconnection attempt failed", {
+            voiceSessionId,
+            attempt: index + 1,
+            error: error instanceof Error ? error.message : "Unknown connection error",
+          });
         }
       }
       if (attempt !== startAttemptRef.current) return;
       reconnectingRef.current = false;
       stopLiveAudio();
-      setError("Could not restore the live voice connection. Start it again to continue.");
+      const detail = lastReconnectError instanceof Error
+        ? ` ${lastReconnectError.message}`
+        : "";
+      setError(
+        `Could not restore the live voice connection.${detail} Start it again to continue.`,
+      );
       setVoiceStatus("ERROR");
     })();
   }, [connectLiveAudioSocket, stopLiveAudio]);
@@ -800,6 +918,11 @@ export default function VoiceConsole({
           if (preRollFrames.length > 5) preRollFrames.shift();
 
           if (voiceDetected) {
+            if (pendingTranscriptionTimeoutRef.current !== null) {
+              window.clearTimeout(pendingTranscriptionTimeoutRef.current);
+              pendingTranscriptionTimeoutRef.current = null;
+            }
+            awaitingTranscriptionRef.current = false;
             speechCandidateFrames += 1;
             if (speechCandidateFrames >= vadStartFrames) {
               speechActive = true;
@@ -837,6 +960,20 @@ export default function VoiceConsole({
           silenceSeconds = 0;
           preRollFrames.length = 0;
           noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+          awaitingTranscriptionRef.current = true;
+          if (pendingTranscriptionTimeoutRef.current !== null) {
+            window.clearTimeout(pendingTranscriptionTimeoutRef.current);
+          }
+          pendingTranscriptionTimeoutRef.current = window.setTimeout(() => {
+            pendingTranscriptionTimeoutRef.current = null;
+            if (!awaitingTranscriptionRef.current || !microphoneStreamRef.current) return;
+            awaitingTranscriptionRef.current = false;
+            console.warn("FRIDAY did not receive a voice transcript", {
+              voiceSessionId: voiceSessionIdRef.current,
+            });
+            setError("FRIDAY did not receive a transcript for that utterance. Please try again.");
+            setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
+          }, LIVE_AUDIO_TRANSCRIPTION_TIMEOUT_MS);
           setVoiceStatus("PROCESSING");
         }
       };
