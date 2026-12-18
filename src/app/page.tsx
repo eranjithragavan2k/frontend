@@ -9,15 +9,13 @@ import HistoryPanel from "@/components/features/HistoryPanel";
 import RemindersPanel from "@/components/features/RemindersPanel";
 import SettingsPanel from "@/components/features/SettingsPanel";
 import SystemStatusPanel from "@/components/features/SystemStatusPanel";
-import WebsiteAnalyzerPanel from "@/components/features/WebsiteAnalyzerPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { ApiRequestError, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, recordConversationTurn, sendChatMessage, setRadio } from "@/lib/api";
+import { ApiRequestError, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, sendChatMessage, setRadio } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
 import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
-import { resolveWebsiteUrl } from "@/lib/websiteNavigation";
 import { isConversationIdle } from "@/lib/conversation";
 import {
   DEFAULT_VOICE_PROFILE_ID,
@@ -245,40 +243,13 @@ export default function Home() {
       // Each request is an independent Gemini turn; history is saved separately.
       const interactionId = null;
 
-      let result: ChatResponse;
-      const websiteUrl = resolveWebsiteUrl(message);
-      if (websiteUrl) {
-        const tab = window.open("about:blank", "_blank");
-        const siteName = new URL(websiteUrl).hostname.replace(/^www\./, "");
-        const reply = tab
-          ? `Opening ${siteName}.`
-          : `Your browser blocked a new tab for ${siteName}. Use the link below.`;
-        try {
-          await recordConversationTurn(message, reply, signal);
-        } catch (error) {
-          tab?.close();
-          throw error;
-        }
-        if (tab) {
-          tab.opener = null;
-          tab.location.replace(websiteUrl);
-        }
-        result = {
-          reply,
-          model: "Website navigation",
-          interaction_id: interactionId ?? "",
-          history_saved: true,
-          ...(!tab ? { navigation_url: websiteUrl } : {}),
-        };
-      } else {
-        result = await sendChatMessage(
-          message,
-          interactionId,
-          conversationId,
-          systemPrompt,
-          signal,
-        );
-      }
+      const result: ChatResponse = await sendChatMessage(
+        message,
+        interactionId,
+        conversationId,
+        systemPrompt,
+        signal,
+      );
 
       if (session.conversationId === conversationId) {
         session.lastInputAt = Date.now();
@@ -374,8 +345,6 @@ export default function Home() {
         return <div className="content-narrow"><ChatPanel key={conversationEpoch} connected={backendStatus === "online"} geminiConfigured={geminiConfigured} draft={draft} onDraftChange={setDraft} onNewThread={startNewThread} registerGenerationAbort={registerGenerationAbort} onSend={handleSend} /></div>;
       case "history":
         return <HistoryPanel />;
-      case "website":
-        return <WebsiteAnalyzerPanel />;
       case "reminders":
         return <RemindersPanel />;
       case "system":
@@ -478,18 +447,6 @@ export default function Home() {
             onRadioChange={handleRadioChange}
             onConnectDevice={handleConnectDevice}
           />
-          {activeFeature === "home" && (
-            <nav className="quick-actions" aria-label="Quick actions">
-              {([
-                ["website", "globe", "Website Analyzer"],
-              ] as const).map(([id, icon, label]) => (
-                <button key={id} type="button" className="quick-action" onClick={() => navigateToFeature(id)}>
-                  <Icon name={icon} size={22} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </nav>
-          )}
         </div>
         {activeFeature !== "home" && renderFeature()}
       </div>

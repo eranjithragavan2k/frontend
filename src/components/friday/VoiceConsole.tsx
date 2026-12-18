@@ -320,7 +320,13 @@ export default function VoiceConsole({
       source.start(startAt);
       playbackTimeRef.current = startAt + audioBuffer.duration;
       playbackSourcesRef.current.add(source);
-      source.onended = () => playbackSourcesRef.current.delete(source);
+      source.onended = () => {
+        playbackSourcesRef.current.delete(source);
+        if (playbackSourcesRef.current.size === 0) {
+          assistantOutputActiveRef.current = false;
+          setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
+        }
+      };
       return;
     }
 
@@ -376,7 +382,9 @@ export default function VoiceConsole({
     }
 
     if (message.type === "listening") {
-      setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
+      if (playbackSourcesRef.current.size === 0 && !assistantOutputActiveRef.current) {
+        setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
+      }
       return;
     }
 
@@ -406,6 +414,10 @@ export default function VoiceConsole({
           voiceProfileId,
           () => {
             assistantOutputActiveRef.current = false;
+          },
+          () => {
+            assistantOutputActiveRef.current = false;
+            setVoiceStatus("WAITING_FOR_NEXT_MESSAGE");
           },
         );
         if (!started) assistantOutputActiveRef.current = false;

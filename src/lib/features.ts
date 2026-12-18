@@ -4,7 +4,6 @@ export const features = [
   { id: "home", label: "FRIDAY Console", icon: "dashboard", section: "ASSISTANT" },
   { id: "chat", label: "AI Chat", icon: "message", section: "ASSISTANT" },
   { id: "history", label: "History", icon: "history", section: "ASSISTANT" },
-  { id: "website", label: "Website Analyzer", icon: "globe", section: "TOOLS" },
   { id: "reminders", label: "Reminders", icon: "clock", section: "TOOLS" },
   { id: "system", label: "System Status", icon: "monitor", section: "SYSTEM" },
   { id: "settings", label: "Settings", icon: "settings", section: "SYSTEM" },

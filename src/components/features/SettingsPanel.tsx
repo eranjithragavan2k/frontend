@@ -171,7 +171,11 @@ export default function SettingsPanel({
   };
 
   const previewVoice = (profileId: VoiceProfileId) => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     setVoiceMessage("");
+    setPreviewingVoiceId(profileId);
     const didSpeak = speakWithVoiceProfile(
       "Hi, naan FRIDAY. Enna help venum?",
       profileId,
@@ -179,6 +183,12 @@ export default function SettingsPanel({
       {
         onStart: () => setPreviewingVoiceId(profileId),
         onEnd: () => setPreviewingVoiceId(null),
+        onError: (error) => {
+          setPreviewingVoiceId(null);
+          setVoiceMessage(error.error
+            ? `Speech preview failed: ${error.error}`
+            : "Speech preview failed for this voice.");
+        },
       },
     );
     if (!didSpeak) {

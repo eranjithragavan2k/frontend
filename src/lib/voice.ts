@@ -121,6 +121,7 @@ export function speakWithVoiceProfile(
   handlers: {
     onStart?: () => void;
     onEnd?: () => void;
+    onError?: (error: SpeechSynthesisErrorEvent) => void;
   } = {},
 ): boolean {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
@@ -131,14 +132,18 @@ export function speakWithVoiceProfile(
   const isTamil = /[\u0B80-\u0BFF]/u.test(spokenText);
   const preferredLocale = (isTamil ? "ta-IN" : profile.locale).toLowerCase();
   const matchingName = voices.find((voice) =>
+    voice.lang.toLowerCase().startsWith(profile.locale.toLowerCase()) &&
     profile.voiceNameHints.some((hint) =>
       voice.name.toLowerCase().includes(hint.toLowerCase()),
     ),
   );
+  const matchingGenderAndLocale = matchingName ?? voices.find((voice) =>
+    voice.lang.toLowerCase().startsWith(profile.locale.toLowerCase())
+  );
   const matchingLocale = voices.find((voice) =>
     voice.lang.toLowerCase().startsWith(preferredLocale),
   );
-  const voice = matchingName ?? matchingLocale ?? voices.find((item) => item.default) ?? voices[0];
+  const voice = matchingName ?? matchingLocale ?? matchingGenderAndLocale ?? voices.find((item) => item.default) ?? voices[0];
   const utterance = new SpeechSynthesisUtterance(spokenText);
   utterance.voice = voice ?? null;
   utterance.lang = voice?.lang ?? (isTamil ? "ta-IN" : profile.locale);
@@ -146,7 +151,10 @@ export function speakWithVoiceProfile(
   utterance.rate = profile.rate;
   utterance.onstart = handlers.onStart ?? null;
   utterance.onend = handlers.onEnd ?? null;
-  utterance.onerror = handlers.onEnd ?? null;
+  utterance.onerror = (event) => {
+    handlers.onError?.(event);
+    handlers.onEnd?.();
+  };
   window.speechSynthesis.cancel();
   window.speechSynthesis.speak(utterance);
   return true;
