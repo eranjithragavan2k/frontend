@@ -12,7 +12,7 @@ import SystemStatusPanel from "@/components/features/SystemStatusPanel";
 import FeatureDrawer from "@/components/layout/FeatureDrawer";
 import VoiceConsole from "@/components/friday/VoiceConsole";
 import Icon from "@/components/ui/Icon";
-import { ApiRequestError, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, sendChatMessage, setRadio } from "@/lib/api";
+import { analyzeUploadedFile, ApiRequestError, checkBackend, connectSavedDevice, getCurrentAccount, logoutAccount, sendChatMessage, setRadio } from "@/lib/api";
 import { features, type FeatureId } from "@/lib/features";
 import type { AuthUser, ChatResponse } from "@/lib/api";
 import { applyFridayTheme, DEFAULT_THEME_ID, getFridayTheme } from "@/lib/themes";
@@ -229,6 +229,7 @@ export default function Home() {
       message: string,
       _previousInteractionId: string | null,
       signal?: AbortSignal,
+      attachment?: File,
     ): Promise<ChatResponse> => {
       const now = Date.now();
       const session = conversationRef.current;
@@ -240,16 +241,21 @@ export default function Home() {
       const startsNewThread = session.pendingNewThread;
       const conversationId = session.conversationId;
       session.lastInputAt = now;
-      // Each request is an independent Gemini turn; history is saved separately.
-      const interactionId = null;
-
-      const result: ChatResponse = await sendChatMessage(
-        message,
-        interactionId,
-        conversationId,
-        systemPrompt,
-        signal,
-      );
+      const result: ChatResponse = attachment
+        ? await analyzeUploadedFile(
+            attachment,
+            message,
+            conversationId,
+            systemPrompt,
+            signal,
+          )
+        : await sendChatMessage(
+            message,
+            null,
+            conversationId,
+            systemPrompt,
+            signal,
+          );
 
       if (session.conversationId === conversationId) {
         session.lastInputAt = Date.now();

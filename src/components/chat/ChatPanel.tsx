@@ -4,12 +4,21 @@ import { useEffect, useRef, useState } from "react";
 
 import Icon from "@/components/ui/Icon";
 import FormattedResponse from "@/components/ui/FormattedResponse";
-import type { ChatResponse } from "@/lib/api";
+import FileAttachmentPreview from "@/components/chat/FileAttachmentPreview";
+import RelatedResources from "@/components/chat/RelatedResources";
+import {
+  searchRelatedResources,
+  type ChatResponse,
+  type RelatedResourcesResponse,
+} from "@/lib/api";
 
 interface ChatMessage {
+  id: string;
   role: "user" | "assistant";
   content: string;
   link?: { href: string; label: string };
+  resources?: RelatedResourcesResponse;
+  resourcesLoading?: boolean;
 }
 
 interface Props {
@@ -23,6 +32,7 @@ interface Props {
     message: string,
     previousInteractionId: string | null,
     signal?: AbortSignal,
+    attachment?: File,
   ) => Promise<ChatResponse>;
 }
 
@@ -39,8 +49,10 @@ export default function ChatPanel({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
+  const [attachment, setAttachment] = useState<File | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
   const focusInputAfterRequestRef = useRef(false);
 
@@ -61,8 +73,8 @@ export default function ChatPanel({
     const input = messageInputRef.current;
     if (!input) return;
     input.style.height = "42px";
-    input.style.height = `${Math.min(input.scrollHeight, 84)}px`;
-  }, [draft]);
+    input.style.height = attachment ? "252px" : `${Math.min(input.scrollHeight, 84)}px`;
+  }, [attachment, draft]);
 
   const copyMessage = async (content: string, key: string) => {
     try {
@@ -96,7 +108,11 @@ export default function ChatPanel({
       return;
     }
 
-    const userMessage: ChatMessage = { role: "user", content: value };
+    const userMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: attachment ? `${value}\n[Attached: ${attachment.name}]` : value,
+    };
     setMessages((previous) => [...previous, userMessage].slice(-40));
     setError(null);
     setSending(true);
@@ -105,12 +121,15 @@ export default function ChatPanel({
     const unregisterGenerationAbort = registerGenerationAbort(() => request.abort());
 
     try {
-      const result = await onSend(value, null, request.signal);
+      const result = await onSend(value, null, request.signal, attachment ?? undefined);
       if (request.signal.aborted) return;
       onDraftChange("");
+      setAttachment(null);
       const assistantMessage: ChatMessage = {
+        id: crypto.randomUUID(),
         role: "assistant",
         content: result.reply,
+        resourcesLoading: true,
         ...(result.navigation_url
           ? {
               link: {
@@ -123,6 +142,26 @@ export default function ChatPanel({
       setMessages((previous) => result.new_thread
         ? [userMessage, assistantMessage]
         : [...previous, assistantMessage].slice(-40));
+      void searchRelatedResources(value).then((resources) => {
+        setMessages((previous) => previous.map((item) =>
+          item.id === assistantMessage.id
+            ? { ...item, resources, resourcesLoading: false }
+            : item,
+        ));
+      }).catch(() => {
+        const unavailable: RelatedResourcesResponse = {
+          query: "",
+          relevant: true,
+          images: { status: "unavailable", message: null, items: [] },
+          videos: { status: "unavailable", message: null, items: [] },
+          web: { status: "unavailable", message: null, items: [] },
+        };
+        setMessages((previous) => previous.map((item) =>
+          item.id === assistantMessage.id
+            ? { ...item, resources: unavailable, resourcesLoading: false }
+            : item,
+        ));
+      });
     } catch (sendError) {
       if (!request.signal.aborted) {
         setError(
@@ -190,7 +229,7 @@ export default function ChatPanel({
         )}
 
         {messages.map((item, index) => {
-          const messageKey = `${item.role}-${index}`;
+          const messageKey = item.id || `${item.role}-${index}`;
           return (
             <div
               key={messageKey}
@@ -218,6 +257,10 @@ export default function ChatPanel({
                         {item.link.label}
                       </a>
                     )}
+                    <RelatedResources
+                      resources={item.resources}
+                      loading={item.resourcesLoading}
+                    />
                   </>
                 ) : <div>{item.content}</div>}
               </div>
@@ -235,11 +278,47 @@ export default function ChatPanel({
       </div>
 
       <div className="chat-composer mt-5 pt-4 border-t border-white/10">
+        {attachment && (
+          <FileAttachmentPreview
+            file={attachment}
+            onRemove={() => setAttachment(null)}
+          />
+        )}
         <div className="chat-composer-controls">
+          <input
+            ref={fileInputRef}
+            className="visually-hidden-file-input"
+            type="file"
+            accept=".pdf,.doc,.docx,.txt,.csv,.xlsx,.xls,.pptx,.ppt,.png,.jpg,.jpeg"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (!file) return;
+              if (file.size > 12 * 1024 * 1024) {
+                setError("Files must be 12 MiB or smaller.");
+                return;
+              }
+              setError(null);
+              setAttachment(file);
+            }}
+          />
+          <button
+            type="button"
+            className="chat-upload-button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={sending || !connected}
+            aria-label="Attach a document or image"
+            title="Attach a document or image"
+          >
+            <Icon name="paperclip" size={17} />
+          </button>
           <textarea
             ref={messageInputRef}
             rows={1}
             value={draft}
+            className={`chat-composer-input ${attachment ? "chat-composer-input-expanded" : ""}`}
             onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
@@ -249,7 +328,6 @@ export default function ChatPanel({
             }}
             placeholder="Type your message…"
             disabled={sending || !connected}
-            className="chat-composer-input"
           />
           <button
             onClick={() => void submit()}

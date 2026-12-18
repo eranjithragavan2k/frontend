@@ -97,6 +97,34 @@ export interface ChatResponse {
   image_data_url?: string;
 }
 
+export type ResourceSearchStatus =
+  | "available"
+  | "empty"
+  | "not_configured"
+  | "not_relevant"
+  | "quota_exceeded"
+  | "access_denied"
+  | "unavailable";
+
+export interface SearchResourceSection {
+  status: ResourceSearchStatus;
+  message: string | null;
+  items: Array<Record<string, string>>;
+}
+
+export interface RelatedResourcesResponse {
+  query: string;
+  relevant: boolean;
+  images: SearchResourceSection;
+  videos: SearchResourceSection;
+  web: SearchResourceSection;
+}
+
+export interface FileAnalysisResponse extends ChatResponse {
+  filename: string;
+  file_type: string;
+}
+
 export function extractImagePrompt(message: string): string | null {
   const match = message.match(/\bcreate a new image\b([\s\S]*)/i);
   return match?.[1].trim().replace(/^[\s:,-]+/, "").trim() ?? null;
@@ -443,6 +471,42 @@ export async function sendChatMessage(
       signal,
     },
     60_000
+  );
+}
+
+export async function analyzeUploadedFile(
+  file: File,
+  question: string,
+  conversationId: string,
+  systemPrompt?: string,
+  signal?: AbortSignal,
+): Promise<FileAnalysisResponse> {
+  const formData = new FormData();
+  formData.set("upload", file);
+  formData.set("question", question);
+  formData.set("conversation_id", conversationId);
+  if (systemPrompt?.trim()) formData.set("system_prompt", systemPrompt.trim());
+
+  return apiRequest<FileAnalysisResponse>(
+    "/api/files/analyze",
+    {
+      method: "POST",
+      body: formData,
+      signal,
+    },
+    180_000,
+  );
+}
+
+export async function searchRelatedResources(
+  question: string,
+  signal?: AbortSignal,
+): Promise<RelatedResourcesResponse> {
+  const params = new URLSearchParams({ q: question });
+  return apiRequest<RelatedResourcesResponse>(
+    `/api/search/resources?${params.toString()}`,
+    { signal },
+    150_000,
   );
 }
 

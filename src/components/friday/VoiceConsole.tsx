@@ -6,11 +6,15 @@ import Image from "next/image";
 
 import Icon from "@/components/ui/Icon";
 import FormattedResponse from "@/components/ui/FormattedResponse";
+import FileAttachmentPreview from "@/components/chat/FileAttachmentPreview";
+import RelatedResources from "@/components/chat/RelatedResources";
 import {
   AUDIO_WS_URL,
   createWebSocketTicket,
   recordConversationTurn,
+  searchRelatedResources,
   type ChatResponse,
+  type RelatedResourcesResponse,
 } from "@/lib/api";
 import { speakWithVoiceProfile, type VoiceProfileId } from "@/lib/voice";
 
@@ -48,6 +52,7 @@ interface Props {
     message: string,
     previousInteractionId: string | null,
     signal?: AbortSignal,
+    attachment?: File,
   ) => Promise<ChatResponse>;
   onRadioChange: (
     radio: "wifi" | "bluetooth",
@@ -66,6 +71,8 @@ interface ConsoleMessage {
   editable?: boolean;
   previousInteractionId?: string | null;
   link?: { href: string; label: string };
+  resources?: RelatedResourcesResponse;
+  resourcesLoading?: boolean;
 }
 
 function removeWakeWord(value: string): string {
@@ -163,6 +170,7 @@ export default function VoiceConsole({
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("IDLE");
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [error, setError] = useState("");
+  const [attachment, setAttachment] = useState<File | null>(null);
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -202,6 +210,7 @@ export default function VoiceConsole({
   const fallbackModeRef = useRef(false);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const focusCommandAfterTurnRef = useRef(false);
   const messageSequenceRef = useRef(0);
   const hasConversation = messages.length > 0 || voiceStatus === "PROCESSING";
@@ -1030,6 +1039,7 @@ export default function VoiceConsole({
   const runCommand = useCallback(async (
     rawCommand: string,
     clearDraftOnSuccess = false,
+    attachedFile?: File,
   ) => {
     const message = removeWakeWord(rawCommand);
     if (!message) {
@@ -1063,7 +1073,7 @@ export default function VoiceConsole({
     const userMessage: ConsoleMessage = {
       id: userMessageId,
       role: "user",
-      content: message,
+      content: attachedFile ? `${message}\n[Attached: ${attachedFile.name}]` : message,
     };
 
     setError("");
@@ -1091,7 +1101,7 @@ export default function VoiceConsole({
     const radioMatch = message.match(
       /^(?:(?:turn|switch)\s+(?:the\s+)?)?(wifi|wi-fi|wireless|bluetooth)\s+(on|off)$/i,
     );
-    if (!editedMessage && radioMatch) {
+    if (!editedMessage && !attachedFile && radioMatch) {
       const radio = radioMatch[1].toLowerCase() === "bluetooth" ? "bluetooth" : "wifi";
       const enabled = radioMatch[2].toLowerCase() === "on";
       setVoiceStatus("PROCESSING");
@@ -1120,7 +1130,7 @@ export default function VoiceConsole({
     const connectMatch = message.match(
       /^connect\s+(?:to\s+)?(wifi|wi-fi|wireless|bluetooth)\s+(.+)$/i,
     );
-    if (!editedMessage && connectMatch) {
+    if (!editedMessage && !attachedFile && connectMatch) {
       const kind = connectMatch[1].toLowerCase() === "bluetooth" ? "bluetooth" : "wifi";
       const deviceName = connectMatch[2].trim().replace(/^["']|["']$/g, "");
       setVoiceStatus("PROCESSING");
@@ -1157,7 +1167,7 @@ export default function VoiceConsole({
     if (!editedMessage) {
       setMessages((previous) => previous.map((item) =>
         item.id === userMessageId
-          ? { ...item, editable: true, previousInteractionId }
+          ? { ...item, editable: !attachedFile, previousInteractionId }
           : item
       ));
     }
@@ -1171,15 +1181,20 @@ export default function VoiceConsole({
         message,
         previousInteractionId,
         request.signal,
+        attachedFile,
       );
       if (request.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (activeRequestRef.current === request) activeRequestRef.current = null;
       setInteractionId(null);
-      if (clearDraftOnSuccess) setCommand("");
+      if (clearDraftOnSuccess) {
+        setCommand("");
+        setAttachment(null);
+      }
       const assistantMessage: ConsoleMessage = {
         id: String(++messageSequenceRef.current),
         role: "assistant",
         content: result.reply,
+        resourcesLoading: true,
         ...(result.navigation_url
           ? {
               link: {
@@ -1194,6 +1209,26 @@ export default function VoiceConsole({
           ? [userMessage, assistantMessage]
           : [...previous, assistantMessage].slice(-40)
       ));
+      void searchRelatedResources(message).then((resources) => {
+        setMessages((previous) => previous.map((item) =>
+          item.id === assistantMessage.id
+            ? { ...item, resources, resourcesLoading: false }
+            : item,
+        ));
+      }).catch(() => {
+        const unavailable: RelatedResourcesResponse = {
+          query: "",
+          relevant: true,
+          images: { status: "unavailable", message: null, items: [] },
+          videos: { status: "unavailable", message: null, items: [] },
+          web: { status: "unavailable", message: null, items: [] },
+        };
+        setMessages((previous) => previous.map((item) =>
+          item.id === assistantMessage.id
+            ? { ...item, resources: unavailable, resourcesLoading: false }
+            : item,
+        ));
+      });
       focusCommandAfterTurnRef.current = true;
       setVoiceStatus("IDLE");
       if (speakReplies) speak(result.reply, voiceProfileId);
@@ -1237,6 +1272,7 @@ export default function VoiceConsole({
     if (conversationEpochRef.current === conversationEpoch) return;
     conversationEpochRef.current = conversationEpoch;
     setMessages([]);
+    setAttachment(null);
     setInteractionId(null);
     setEditingMessageId(null);
     transcriptMessageIdsRef.current = { user: null, assistant: null };
@@ -1246,8 +1282,8 @@ export default function VoiceConsole({
     const input = commandInputRef.current;
     if (!input) return;
     input.style.height = "42px";
-    input.style.height = `${Math.min(input.scrollHeight, 84)}px`;
-  }, [command]);
+    input.style.height = attachment ? "252px" : `${Math.min(input.scrollHeight, 84)}px`;
+  }, [attachment, command]);
 
   useEffect(() => {
     if (
@@ -1270,7 +1306,7 @@ export default function VoiceConsole({
       voiceStatus === "PROCESSING" ||
       voiceModeActive
     ) return;
-    void runCommand(command, true);
+    void runCommand(command, true, attachment ?? undefined);
   };
 
   const startNewChat = () => {
@@ -1410,6 +1446,10 @@ export default function VoiceConsole({
                           {message.link.label}
                         </a>
                       )}
+                      <RelatedResources
+                        resources={message.resources}
+                        loading={message.resourcesLoading}
+                      />
                     </>
                   ) : <p>{message.content}</p>}
                 </div>
@@ -1431,84 +1471,122 @@ export default function VoiceConsole({
         </>
       )}
 
-      <form className="command-form" onSubmit={submit}>
-        <Icon name="message" size={18} className="command-form-icon" />
-        <textarea
-          ref={commandInputRef}
-          rows={1}
-          value={command}
-          onChange={(event) => setCommand(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-          placeholder={editingMessageId ? "Edit your message, then regenerate..." : "Message FRIDAY..."}
-          aria-label="Message FRIDAY"
-          className="command-textarea"
-          disabled={voiceStatus === "PROCESSING" || voiceModeActive}
-        />
-        {editingMessageId && (
-          <button
-            type="button"
-            className="command-cancel-edit"
-            onClick={() => {
-              setEditingMessageId(null);
-              setCommand("");
+      {visible && (
+        <div className="command-composer">
+          {attachment && (
+            <FileAttachmentPreview
+              file={attachment}
+              onRemove={() => setAttachment(null)}
+            />
+          )}
+          <form className="command-form" onSubmit={submit}>
+            <input
+            ref={fileInputRef}
+            className="visually-hidden-file-input"
+            type="file"
+            accept=".pdf,.doc,.docx,.txt,.csv,.xlsx,.xls,.pptx,.ppt,.png,.jpg,.jpeg"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (!file) return;
+              if (file.size > 12 * 1024 * 1024) {
+                setError("Files must be 12 MiB or smaller.");
+                return;
+              }
               setError("");
+              setAttachment(file);
             }}
-            aria-label="Cancel editing"
-            title="Cancel editing"
-          >
-            <Icon name="close" size={16} />
-          </button>
-        )}
-        <button
-          type="button"
-          className={`command-mic ${voiceModeActive && voiceStatus !== "PROCESSING" ? "is-listening" : ""}`}
-          onClick={toggleMicrophone}
-          aria-label={voiceModeActive ? "Stop live audio" : "Start live audio"}
-          aria-pressed={voiceModeActive}
-          title={voiceModeActive ? "Stop live audio" : "Start live audio"}
-          disabled={
-            (voiceStatus === "PROCESSING" && !requestAbortable && !voiceModeActive) ||
-            editingMessageId !== null
-          }
-        >
-          <Icon name={voiceModeActive ? "close" : "mic"} size={18} />
-        </button>
-        {["LISTENING", "USER_SPEAKING", "WAITING_FOR_NEXT_MESSAGE"].includes(voiceStatus) && (
-          <div className="command-listening-indicator" role="status" aria-label="Listening">
-            <div className="voice-wave" aria-hidden="true">
-              {[0, 1, 2, 3, 4].map((bar) => (
-                <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
-              ))}
-            </div>
-          </div>
-        )}
-        <button
-          type="submit"
-          className="command-send"
-          disabled={voiceStatus === "PROCESSING" || voiceModeActive || !command.trim()}
-          aria-label={editingMessageId ? "Regenerate edited message" : "Send message"}
-          title={editingMessageId ? "Regenerate edited message" : "Send message"}
-        >
-          <Icon name="send" size={17} />
-        </button>
-        {hasConversation && (
-          <button
+            />
+            <button
             type="button"
-            className="command-new-chat"
-            onClick={startNewChat}
-            disabled={voiceStatus === "PROCESSING" || voiceStatus === "RECONNECTING"}
-            aria-label="Start a new chat"
-            title="New chat"
-          >
-            <Icon name="plus" size={18} />
-          </button>
-        )}
-      </form>
+            className="command-attach"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={voiceStatus === "PROCESSING" || voiceModeActive || editingMessageId !== null}
+            aria-label="Attach a document or image"
+            title="Attach a document or image"
+            >
+            <Icon name="paperclip" size={17} />
+            </button>
+            <textarea
+            ref={commandInputRef}
+            rows={1}
+            value={command}
+            onChange={(event) => setCommand(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+            placeholder={editingMessageId ? "Edit your message, then regenerate..." : "Message FRIDAY..."}
+            aria-label="Message FRIDAY"
+            className={`command-textarea ${attachment ? "command-textarea-expanded" : ""}`}
+            disabled={voiceStatus === "PROCESSING" || voiceModeActive}
+            />
+            {editingMessageId && (
+            <button
+              type="button"
+              className="command-cancel-edit"
+              onClick={() => {
+                setEditingMessageId(null);
+                setCommand("");
+                setError("");
+              }}
+              aria-label="Cancel editing"
+              title="Cancel editing"
+            >
+              <Icon name="close" size={16} />
+            </button>
+            )}
+            <button
+            type="button"
+            className={`command-mic ${voiceModeActive && voiceStatus !== "PROCESSING" ? "is-listening" : ""}`}
+            onClick={toggleMicrophone}
+            aria-label={voiceModeActive ? "Stop live audio" : "Start live audio"}
+            aria-pressed={voiceModeActive}
+            title={voiceModeActive ? "Stop live audio" : "Start live audio"}
+            disabled={
+              (voiceStatus === "PROCESSING" && !requestAbortable && !voiceModeActive) ||
+              editingMessageId !== null
+            }
+            >
+            <Icon name={voiceModeActive ? "close" : "mic"} size={18} />
+            </button>
+            {["LISTENING", "USER_SPEAKING", "WAITING_FOR_NEXT_MESSAGE"].includes(voiceStatus) && (
+            <div className="command-listening-indicator" role="status" aria-label="Listening">
+              <div className="voice-wave" aria-hidden="true">
+                {[0, 1, 2, 3, 4].map((bar) => (
+                  <span key={bar} style={{ animationDelay: `${bar * 90}ms` }} />
+                ))}
+              </div>
+              </div>
+            )}
+            <button
+            type="submit"
+            className="command-send"
+            disabled={voiceStatus === "PROCESSING" || voiceModeActive || !command.trim()}
+            aria-label={editingMessageId ? "Regenerate edited message" : "Send message"}
+            title={editingMessageId ? "Regenerate edited message" : "Send message"}
+            >
+            <Icon name="send" size={17} />
+            </button>
+            {hasConversation && (
+            <button
+              type="button"
+              className="command-new-chat"
+              onClick={startNewChat}
+              disabled={voiceStatus === "PROCESSING" || voiceStatus === "RECONNECTING"}
+              aria-label="Start a new chat"
+              title="New chat"
+            >
+              <Icon name="plus" size={18} />
+            </button>
+            )}
+          </form>
+        </div>
+      )}
       {!geminiConfigured && connected && (
         <p className="voice-setup-note">
           Add a Gemini API key to enable chat and file analysis.
